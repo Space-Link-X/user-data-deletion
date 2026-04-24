@@ -1,27 +1,35 @@
-import { redis } from "../lib/redis";
-import crypto from "crypto";
-import { checkCustomer } from "../lib/shopify";
+import { enableCors } from "../lib/cors";
 
 export default async function handler(req, res) {
-  const { email } = req.body;
+  // ✅ 1. BẮT BUỘC: CORS
+  if (enableCors(req, res)) return;
 
-  if (!email) return res.status(400).json({ error: "Email required" });
+  try {
+    // ✅ 2. FIX BODY (tránh crash)
+    let body = req.body;
+    if (typeof body === "string") {
+      body = JSON.parse(body);
+    }
 
-  const exists = await checkCustomer(email);
+    const { email } = body;
 
-  if (!exists) {
-    return res.status(404).json({
-      error: "Email not found in our system"
+    if (!email) {
+      return res.status(400).json({ error: "Email required" });
+    }
+
+    // ✅ 3. TEST OTP (tạm thời)
+    const otp = Math.floor(100000 + Math.random() * 900000);
+
+    return res.status(200).json({
+      success: true,
+      otp
+    });
+
+  } catch (err) {
+    console.error("VERIFY EMAIL ERROR:", err);
+
+    return res.status(500).json({
+      error: "Server error"
     });
   }
-
-  const otp = Math.floor(100000 + Math.random() * 900000);
-
-  await redis.set(`otp:${email}`, otp, { ex: 300 });
-
-  // 🚨 DEMO: trả OTP ra luôn (production thì gửi email)
-  return res.json({
-    success: true,
-    otp
-  });
 }
