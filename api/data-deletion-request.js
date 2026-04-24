@@ -1,27 +1,47 @@
-import { enableCors } from "../lib/cors";
-import { parseBody } from "../lib/body";
-import { redis } from "../lib/redis";
-import { encode } from "../lib/encode";
-import crypto from "crypto";
+<h2>Request Data Deletion</h2>
 
-export default async function handler(req, res) {
-  if (enableCors(req, res)) return;
+<input id="email" placeholder="Email" />
+<button onclick="sendOTP()">Send OTP</button>
 
-  const body = parseBody(req, res);
-  if (!body) return;
+<input id="otp" placeholder="Enter OTP" />
+<button onclick="verifyOTP()">Verify OTP</button>
 
-  const { email } = body;
+<button onclick="createRequest()">Submit Request</button>
 
-  const id = crypto.randomUUID();
+<p id="msg"></p>
 
-  await redis.set(`caseb:${id}`, {
-    email,
-    created_at: Date.now()
-  }, { ex: 86400 });
+<script>
+const BASE = "https://project-opu5s.vercel.app";
+const msg = document.getElementById("msg");
 
-  const code = encode({ id });
-
-  return res.json({
-    status_url: `${process.env.BASE_URL}/pages/user-data-deletion?code=${code}`
+async function sendOTP() {
+  msg.innerText = "Sending...";
+  const res = await fetch(BASE+"/api/verify-email", {
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({email:email.value})
   });
+  const d = await res.json();
+  msg.innerText = d.error || "OTP sent to email";
 }
+
+async function verifyOTP() {
+  const res = await fetch(BASE+"/api/verify-otp", {
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({email:email.value, otp:otp.value})
+  });
+  const d = await res.json();
+  msg.innerText = d.error || "OTP verified";
+}
+
+async function createRequest() {
+  const res = await fetch(BASE+"/api/data-deletion-request", {
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({email:email.value})
+  });
+  const d = await res.json();
+  window.location.href = d.status_url;
+}
+</script>
