@@ -1,26 +1,21 @@
 import { enableCors } from "../lib/cors";
+import { parseBody } from "../lib/body";
 import { encode } from "../lib/encode";
 import { redis } from "../lib/redis";
 import crypto from "crypto";
 
 export default async function handler(req, res) {
-  // ✅ CORS
   if (enableCors(req, res)) return;
 
   try {
-    // ✅ FIX BODY
-    let body = req.body;
-    if (typeof body === "string") {
-      body = JSON.parse(body);
+    const body = parseBody(req, res);
+    if (!body) return;
+
+    const { email } = body;
+
+    if (!email) {
+      return res.status(400).json({ error: "Missing email" });
     }
-
-    const { email, otp } = body;
-
-    if (!email || !otp) {
-      return res.status(400).json({ error: "Missing data" });
-    }
-
-    // (tạm bỏ verify OTP để test trước)
 
     const id = crypto.randomUUID();
 
@@ -38,9 +33,6 @@ export default async function handler(req, res) {
 
   } catch (err) {
     console.error("REQUEST ERROR:", err);
-
-    return res.status(500).json({
-      error: "Server error"
-    });
+    return res.status(500).json({ error: "Server error" });
   }
 }
