@@ -4,36 +4,29 @@ import { rateLimit } from "../lib/security";
 import crypto from "crypto";
 
 export default async function handler(req, res) {
-  if (req.method !== "POST") {
-    return res.status(405).json({ error: "Method Not Allowed" });
-  }
+  const { email, otp } = req.body;
 
-  const { email } = req.body;
+  const savedOtp = await redis.get(`otp:${email}`);
 
-  if (!email) {
-    return res.status(400).json({ error: "Email required" });
+  if (parseInt(otp) !== parseInt(savedOtp)) {
+    return res.status(400).json({ error: "Invalid OTP" });
   }
 
   const allow = await rateLimit(email);
-  if (!allow) {
-    return res.status(429).json({ error: "Too many requests" });
-  }
+  if (!allow) return res.status(429).json({ error: "Too many requests" });
 
-  const request_id = crypto.randomUUID();
+  const id = crypto.randomUUID();
 
-  const data = {
-    status: "processing",
+  await redis.set(`caseb:${id}`, {
     email,
     created_at: Date.now(),
-    step: 1
-  };
+    progress: 0
+  }, { ex: 86400 });
 
-  await redis.set(`caseb:${request_id}`, data, { ex: 86400 });
+  const code = encode({ id });
 
-  const token = encode({ id: request_id });
-
-  return res.status(200).json({
-    code: token,
-    status_url: `/pages/data-deletion-status?code=${token}`,
+  return res.json({
+    code,
+    status_url: `${process.env.BASE_URL}/pages/user-data-deletion?code=${code}`
   });
 }
