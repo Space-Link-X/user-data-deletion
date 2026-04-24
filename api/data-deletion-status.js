@@ -3,7 +3,6 @@ import { decode } from "../lib/encode";
 import { redis } from "../lib/redis";
 
 export default async function handler(req, res) {
-  // ✅ CORS
   if (enableCors(req, res)) return;
 
   try {
@@ -36,9 +35,6 @@ export default async function handler(req, res) {
 
   } catch (err) {
     console.error("STATUS ERROR:", err);
-
-    return res.status(500).json({
-      error: "Server error"
-    });
+    return res.status(500).json({ error: "Server error" });
   }
 }
