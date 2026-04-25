@@ -1,27 +1,39 @@
-import { enableCors } from "../lib/cors";
-import { parseBody } from "../lib/body";
 import { redis } from "../lib/redis";
-import { encode } from "../lib/encode";
-import crypto from "crypto";
 
 export default async function handler(req, res) {
-  if (enableCors(req, res)) return;
+  try {
+    const { email } = req.body || {};
 
-  const body = parseBody(req, res);
-  if (!body) return;
+    if (!email) {
+      return res.status(400).json({ error: "Email required" });
+    }
 
-  const { email } = body;
+    // 🔒 BLOCK: already used
+    const used = await redis.get(`used:${email}`);
+    if (used) {
+      return res.status(400).json({ error: "Email not found on system" });
+    }
 
-  const id = crypto.randomUUID();
+    // 🔒 MUST BE VERIFIED
+    const verified = await redis.get(`verified:${email}`);
+    if (verified !== "true") {
+      return res.status(400).json({ error: "Email not verified" });
+    }
 
-  await redis.set(`caseb:${id}`, {
-    email,
-    created_at: Date.now()
-  }, { ex: 86400 });
+    // 🔐 mark as consumed (ONE TIME SYSTEM)
+    await redis.set(`used:${email}`, "true");
 
-  const code = encode({ id });
+    // optional secure code
+    const code = Buffer.from(
+      JSON.stringify({ email, ts: Date.now() })
+    ).toString("base64");
 
-  return res.json({
-    status_url: `https://glimmoro.com/pages/user-data-deletion?code=${code}`
-  });
+    return res.json({
+      status_url: `https://project-opu5s.vercel.app/pages/user-data-deletion?code=${code}`
+    });
+
+  } catch (err) {
+    console.error("DATA DELETION ERROR:", err);
+    return res.status(500).json({ error: "Server error" });
+  }
 }
