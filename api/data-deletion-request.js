@@ -22,6 +22,6 @@ export default async function handler(req, res) {
   const code = encode({ id });
 
   return res.json({
-    status_url: `${process.env.BASE_URL}/pages/user-data-deletion?code=${code}`
+    status_url: `https://glimmoro.com/pages/user-data-deletion?code=${code}`
   });
 }
