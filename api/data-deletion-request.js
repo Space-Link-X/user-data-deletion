@@ -1,6 +1,9 @@
 import { redis } from "../lib/redis";
+import { cors } from "../lib/cors";
 
 export default async function handler(req, res) {
+  if (cors(req, res)) return; // 🔥 IMPORTANT
+
   try {
     const { email } = req.body || {};
 
@@ -8,22 +11,18 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: "Email required" });
     }
 
-    // 🔒 BLOCK: already used
     const used = await redis.get(`used:${email}`);
     if (used) {
       return res.status(400).json({ error: "Email not found on system" });
     }
 
-    // 🔒 MUST BE VERIFIED
     const verified = await redis.get(`verified:${email}`);
     if (verified !== "true") {
       return res.status(400).json({ error: "Email not verified" });
     }
 
-    // 🔐 mark as consumed (ONE TIME SYSTEM)
     await redis.set(`used:${email}`, "true");
 
-    // optional secure code
     const code = Buffer.from(
       JSON.stringify({ email, ts: Date.now() })
     ).toString("base64");
@@ -33,7 +32,7 @@ export default async function handler(req, res) {
     });
 
   } catch (err) {
-    console.error("DATA DELETION ERROR:", err);
+    console.error(err);
     return res.status(500).json({ error: "Server error" });
   }
 }
