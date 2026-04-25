@@ -11,7 +11,7 @@ export default async function handler(req, res) {
 
     const { email, otp } = body;
 
-    const storedOtp = await redis.get(`caseb:otp:${email}`);
+    const storedOtp = await redis.get(`otp:${email}`);
 
     if (!storedOtp) {
       return res.status(400).json({ error: "OTP expired" });
@@ -21,18 +21,15 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: "Invalid OTP" });
     }
 
-    // mark verified
-    await redis.set(`caseb:verified:${email}`, true);
+    // ✅ mark verified
+    await redis.set(`verified:${email}`, "true");
 
-    // ❌ delete OTP → ONE TIME ONLY
-    await redis.del(`caseb:otp:${email}`);
+    // ❌ ONE-TIME USE → delete OTP immediately
+    await redis.del(`otp:${email}`);
 
-    return res.status(200).json({
-      success: true
-    });
+    return res.json({ success: true });
 
   } catch (err) {
-    console.error("OTP VERIFY ERROR:", err);
     return res.status(500).json({ error: "Server error" });
   }
 }
