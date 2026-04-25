@@ -15,34 +15,29 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: "Missing data" });
     }
 
-    // 🔥 NORMALIZE (QUAN TRỌNG)
     email = email.trim().toLowerCase();
     otp = String(otp).trim();
 
     const storedOtp = await redis.get(`otp:${email}`);
 
-    console.log("STORED OTP:", storedOtp);
-    console.log("INPUT OTP:", otp);
-
     if (!storedOtp) {
       return res.status(400).json({ error: "OTP expired" });
     }
 
-    // 🔥 FORCE STRING COMPARE
-    if (String(storedOtp) !== String(otp)) {
+    if (String(storedOtp) !== otp) {
       return res.status(400).json({ error: "Invalid OTP" });
     }
 
-    // mark verified
-    await redis.set(`verified:${email}`, "true");
-
-    // one-time use
+    // 🔥 ONE-TIME OTP
     await redis.del(`otp:${email}`);
+
+    // 🔥 VERIFIED chỉ sống 5 phút
+    await redis.set(`verified:${email}`, "true", { ex: 300 });
 
     return res.json({ success: true });
 
   } catch (err) {
-    console.error("VERIFY OTP ERROR:", err);
+    console.error(err);
     return res.status(500).json({ error: "Server error" });
   }
 }
