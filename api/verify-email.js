@@ -1,41 +1,49 @@
 import { enableCors } from "../lib/cors";
 import { parseBody } from "../lib/body";
 import { redis } from "../lib/redis";
+import { checkCustomer } from "../lib/shopify";
 import { sendEmail } from "../lib/email";
 
 export default async function handler(req, res) {
+  // ✅ CORS
   if (enableCors(req, res)) return;
 
   try {
+    // 🔥 DEBUG GỐC (xem raw request)
+    console.log("RAW BODY:", req.body);
+
+    // ✅ Parse body an toàn
     const body = parseBody(req, res);
     if (!body) return;
 
-    const email = body.email;
+    // 🔥 DEBUG SAU PARSE
+    console.log("PARSED BODY:", body);
+
+    const { email } = body;
+
+    // 🔥 DEBUG EMAIL
+    console.log("EMAIL:", email);
 
     if (!email) {
       return res.status(400).json({ error: "Email required" });
     }
 
-    // ❌ check used email
-    const used = await redis.get(`used:${email}`);
-    if (used) {
-      return res.status(400).json({
-        error: "Email does not exist on system"
-      });
+    // ✅ Check tồn tại trong Shopify
+    const exists = await checkCustomer(email);
+
+    console.log("EXISTS:", exists);
+
+    if (!exists) {
+      return res.status(404).json({ error: "Email not found" });
     }
 
-    // OTP generate
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    // ✅ Tạo OTP
+    const otp = Math.floor(100000 + Math.random() * 900000);
 
-    // store OTP (5 min)
+    // lưu Redis
     await redis.set(`otp:${email}`, otp, { ex: 300 });
 
-    // reset verified
-    await redis.set(`verified:${email}`, "false", { ex: 300 });
-
-    console.log("OTP GENERATED:", otp);
-
-    // 🔥 SEND EMAIL (CRITICAL FIX)
+    // gửi email
     await sendEmail(email, otp);
 
     return res.status(200).json({
@@ -43,7 +51,10 @@ export default async function handler(req, res) {
     });
 
   } catch (err) {
-    console.error("EMAIL ERROR:", err);
-    return res.status(500).json({ error: "Server error" });
+    console.error("VERIFY EMAIL ERROR:", err);
+
+    return res.status(500).json({
+      error: "Server error"
+    });
   }
 }
