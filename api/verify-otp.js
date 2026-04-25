@@ -1,26 +1,38 @@
+import { enableCors } from "../lib/cors";
+import { parseBody } from "../lib/body";
 import { redis } from "../lib/redis";
 
 export default async function handler(req, res) {
+  if (enableCors(req, res)) return;
+
   try {
-    const { email, otp } = req.body || {};
+    const body = parseBody(req, res);
+    if (!body) return;
 
-    const stored = await redis.get(`otp:${email}`);
+    const { email, otp } = body;
 
-    if (!stored) {
+    const storedOtp = await redis.get(`caseb:otp:${email}`);
+
+    if (!storedOtp) {
       return res.status(400).json({ error: "OTP expired" });
     }
 
-    if (stored !== otp) {
+    if (storedOtp !== otp) {
       return res.status(400).json({ error: "Invalid OTP" });
     }
 
-    await redis.set(`verified:${email}`, "true");
-    await redis.del(`otp:${email}`);
+    // mark verified
+    await redis.set(`caseb:verified:${email}`, true);
 
-    return res.json({ success: true });
+    // ❌ delete OTP → ONE TIME ONLY
+    await redis.del(`caseb:otp:${email}`);
+
+    return res.status(200).json({
+      success: true
+    });
 
   } catch (err) {
-    console.error(err);
+    console.error("OTP VERIFY ERROR:", err);
     return res.status(500).json({ error: "Server error" });
   }
 }
