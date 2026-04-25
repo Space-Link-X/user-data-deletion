@@ -1,9 +1,6 @@
 import { redis } from "../lib/redis";
-import { cors } from "../lib/cors";
 
 export default async function handler(req, res) {
-  if (cors(req, res)) return;
-
   try {
     const { email, otp } = req.body || {};
 
@@ -17,7 +14,7 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: "Invalid OTP" });
     }
 
-    await redis.set(`verified:${email}`, "true", { ex: 300 });
+    await redis.set(`verified:${email}`, "true");
     await redis.del(`otp:${email}`);
 
     return res.json({ success: true });
