@@ -15,10 +15,9 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: "Email required" });
     }
 
-    // 🔥 CRITICAL: normalize SAME AS VERIFY
     email = email.trim().toLowerCase();
 
-    // ❌ already used
+    // ❌ đã submit rồi
     const used = await redis.get(`used:${email}`);
     if (used) {
       return res.status(400).json({
@@ -26,10 +25,10 @@ export default async function handler(req, res) {
       });
     }
 
-    // 🔥 FIX HERE (MAIN ISSUE)
+    // 🔥 CHECK VERIFIED (FIX BUG CHÍNH)
     const verified = await redis.get(`verified:${email}`);
 
-    console.log("CHECK VERIFIED:", email, verified);
+    console.log("VERIFY CHECK:", email, verified);
 
     if (verified !== "true") {
       return res.status(400).json({
@@ -37,9 +36,11 @@ export default async function handler(req, res) {
       });
     }
 
-    // mark used
+    // 🔥 CONSUME (QUAN TRỌNG)
+    await redis.del(`verified:${email}`);
     await redis.set(`used:${email}`, "true");
 
+    // tạo code
     const code = Buffer.from(
       JSON.stringify({ email, ts: Date.now() })
     ).toString("base64");
