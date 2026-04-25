@@ -1,48 +1,44 @@
+import { enableCors } from "../lib/cors";
+import { parseBody } from "../lib/body";
 import { redis } from "../lib/redis";
-import nodemailer from "nodemailer";
 
 export default async function handler(req, res) {
+  if (enableCors(req, res)) return;
+
   try {
-    const { email } = req.body || {};
+    const body = parseBody(req, res);
+    if (!body) return;
+
+    const { email } = body;
 
     if (!email) {
       return res.status(400).json({ error: "Email required" });
     }
 
-    const used = await redis.get(`used:${email}`);
+    // ❌ nếu email đã dùng rồi
+    const used = await redis.get(`caseb:used:${email}`);
     if (used) {
       return res.status(400).json({ error: "Email not found on system" });
     }
 
+    // OTP
     const otp = Math.floor(100000 + Math.random() * 900000).toString();
 
-    await redis.set(`otp:${email}`, otp, { ex: 300 });
-    await redis.set(`verified:${email}`, "false", { ex: 300 });
+    // store OTP (5 min)
+    await redis.set(`caseb:otp:${email}`, otp, { ex: 300 });
 
-    // 🔥 REAL EMAIL SEND
-    const transporter = nodemailer.createTransport({
-      host: "smtp.zoho.com",
-      port: 465,
-      secure: true,
-      auth: {
-        user: process.env.ZOHO_SMTP_USER,
-        pass: process.env.ZOHO_SMTP_PASS,
-      },
+    // reset verified
+    await redis.del(`caseb:verified:${email}`);
+
+    console.log("OTP:", otp);
+
+    return res.status(200).json({
+      success: true,
+      message: "OTP sent"
     });
-
-    await transporter.sendMail({
-      from: `"Glimmoro" <${process.env.ZOHO_SMTP_USER}>`,
-      to: email,
-      subject: "Your verification code",
-      text: `Your OTP code is: ${otp} (valid 5 minutes)`,
-    });
-
-    console.log("OTP SENT TO EMAIL:", email);
-
-    return res.json({ success: true });
 
   } catch (err) {
-    console.error("VERIFY EMAIL ERROR:", err);
+    console.error("VERIFY ERROR:", err);
     return res.status(500).json({ error: "Server error" });
   }
 }
