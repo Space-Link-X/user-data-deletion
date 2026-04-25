@@ -9,11 +9,14 @@ export default async function handler(req, res) {
     const body = parseBody(req, res);
     if (!body) return;
 
-    const { email } = body;
+    let { email } = body;
 
     if (!email) {
       return res.status(400).json({ error: "Email required" });
     }
+
+    // 🔥 CRITICAL: normalize SAME AS VERIFY
+    email = email.trim().toLowerCase();
 
     // ❌ already used
     const used = await redis.get(`used:${email}`);
@@ -23,15 +26,18 @@ export default async function handler(req, res) {
       });
     }
 
-    // ❌ must verify OTP
+    // 🔥 FIX HERE (MAIN ISSUE)
     const verified = await redis.get(`verified:${email}`);
+
+    console.log("CHECK VERIFIED:", email, verified);
+
     if (verified !== "true") {
       return res.status(400).json({
         error: "Email not verified"
       });
     }
 
-    // 🔒 lock email (ONLY ONCE)
+    // mark used
     await redis.set(`used:${email}`, "true");
 
     const code = Buffer.from(
@@ -43,6 +49,7 @@ export default async function handler(req, res) {
     });
 
   } catch (err) {
+    console.error("SUBMIT ERROR:", err);
     return res.status(500).json({ error: "Server error" });
   }
 }
