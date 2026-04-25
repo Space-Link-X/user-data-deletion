@@ -1,60 +1,48 @@
-import { enableCors } from "../lib/cors";
-import { parseBody } from "../lib/body";
 import { redis } from "../lib/redis";
-import { checkCustomer } from "../lib/shopify";
-import { sendEmail } from "../lib/email";
+import crypto from "crypto";
+
+// optional: nếu bạn có Shopify check
+import { checkCustomer } from "../lib/shopify"; 
 
 export default async function handler(req, res) {
-  // ✅ CORS
-  if (enableCors(req, res)) return;
-
   try {
-    // 🔥 DEBUG GỐC (xem raw request)
-    console.log("RAW BODY:", req.body);
-
-    // ✅ Parse body an toàn
-    const body = parseBody(req, res);
-    if (!body) return;
-
-    // 🔥 DEBUG SAU PARSE
-    console.log("PARSED BODY:", body);
-
-    const { email } = body;
-
-    // 🔥 DEBUG EMAIL
-    console.log("EMAIL:", email);
+    const { email } = req.body || {};
 
     if (!email) {
       return res.status(400).json({ error: "Email required" });
     }
 
-    // ✅ Check tồn tại trong Shopify
-    const exists = await checkCustomer(email);
-
-    console.log("EXISTS:", exists);
-
-    if (!exists) {
-      return res.status(404).json({ error: "Email not found" });
+    // 🔒 CHECK: email already used (ONE-TIME SYSTEM)
+    const used = await redis.get(`used:${email}`);
+    if (used) {
+      return res.status(400).json({ error: "Email not found on system" });
     }
 
-    // ✅ Tạo OTP
-    const otp = Math.floor(100000 + Math.random() * 900000);
+    // 🔒 OPTIONAL: Shopify validation (giữ nếu bạn đang dùng)
+    if (checkCustomer) {
+      const exists = await checkCustomer(email);
+      if (!exists) {
+        return res.status(400).json({ error: "Email not found on system" });
+      }
+    }
 
-    // lưu Redis
+    // 🔐 generate OTP
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+
+    // store OTP (5 minutes TTL)
     await redis.set(`otp:${email}`, otp, { ex: 300 });
 
-    // gửi email
-    await sendEmail(email, otp);
+    // reset verified state
+    await redis.set(`verified:${email}`, "false", { ex: 300 });
 
-    return res.status(200).json({
-      success: true
-    });
+    console.log("OTP SENT:", otp);
 
+    // TODO: send real email (Zoho SMTP / API)
+    // sendEmail(email, otp)
+
+    return res.json({ success: true });
   } catch (err) {
     console.error("VERIFY EMAIL ERROR:", err);
-
-    return res.status(500).json({
-      error: "Server error"
-    });
+    return res.status(500).json({ error: "Server error" });
   }
 }
