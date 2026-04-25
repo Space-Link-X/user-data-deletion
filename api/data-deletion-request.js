@@ -1,8 +1,6 @@
 import { enableCors } from "../lib/cors";
 import { parseBody } from "../lib/body";
-import { encode } from "../lib/encode";
 import { redis } from "../lib/redis";
-import crypto from "crypto";
 
 export default async function handler(req, res) {
   if (enableCors(req, res)) return;
@@ -14,40 +12,37 @@ export default async function handler(req, res) {
     const { email } = body;
 
     if (!email) {
-      return res.status(400).json({ error: "Missing email" });
-    }
-
-    // ❌ must be verified
-    const verified = await redis.get(`caseb:verified:${email}`);
-    if (!verified) {
-      return res.status(400).json({ error: "Email not verified" });
+      return res.status(400).json({ error: "Email required" });
     }
 
     // ❌ already used
-    const used = await redis.get(`caseb:used:${email}`);
+    const used = await redis.get(`used:${email}`);
     if (used) {
-      return res.status(400).json({ error: "Email not found on system" });
+      return res.status(400).json({
+        error: "Email does not exist on system"
+      });
     }
 
-    const id = crypto.randomUUID();
+    // ❌ must verify OTP
+    const verified = await redis.get(`verified:${email}`);
+    if (verified !== "true") {
+      return res.status(400).json({
+        error: "Email not verified"
+      });
+    }
 
-    await redis.set(`caseb:${id}`, {
-      email,
-      created_at: Date.now()
-    }, { ex: 86400 });
+    // 🔒 lock email (ONLY ONCE)
+    await redis.set(`used:${email}`, "true");
 
-    // mark email as used (ONE TIME ONLY)
-    await redis.set(`caseb:used:${email}`, true);
+    const code = Buffer.from(
+      JSON.stringify({ email, ts: Date.now() })
+    ).toString("base64");
 
-    const code = encode({ id });
-
-    return res.status(200).json({
-      code,
-      status_url: `https://glimmoro.com/pages/user-data-deletion?code=${code}`
+    return res.json({
+      status_url: `/pages/user-data-deletion?code=${code}`
     });
 
   } catch (err) {
-    console.error("REQUEST ERROR:", err);
     return res.status(500).json({ error: "Server error" });
   }
 }
