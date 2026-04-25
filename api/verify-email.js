@@ -1,9 +1,7 @@
 import { redis } from "../lib/redis";
-import { cors } from "../lib/cors";
+import nodemailer from "nodemailer";
 
 export default async function handler(req, res) {
-  if (cors(req, res)) return;
-
   try {
     const { email } = req.body || {};
 
@@ -21,12 +19,30 @@ export default async function handler(req, res) {
     await redis.set(`otp:${email}`, otp, { ex: 300 });
     await redis.set(`verified:${email}`, "false", { ex: 300 });
 
-    console.log("OTP:", otp);
+    // 🔥 REAL EMAIL SEND
+    const transporter = nodemailer.createTransport({
+      host: "smtp.zoho.com",
+      port: 465,
+      secure: true,
+      auth: {
+        user: process.env.ZOHO_SMTP_USER,
+        pass: process.env.ZOHO_SMTP_PASS,
+      },
+    });
+
+    await transporter.sendMail({
+      from: `"Glimmoro" <${process.env.ZOHO_SMTP_USER}>`,
+      to: email,
+      subject: "Your verification code",
+      text: `Your OTP code is: ${otp} (valid 5 minutes)`,
+    });
+
+    console.log("OTP SENT TO EMAIL:", email);
 
     return res.json({ success: true });
 
   } catch (err) {
-    console.error(err);
+    console.error("VERIFY EMAIL ERROR:", err);
     return res.status(500).json({ error: "Server error" });
   }
 }
