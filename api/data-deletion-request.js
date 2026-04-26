@@ -30,7 +30,7 @@ export default async function handler(req, res) {
 
     console.log("VERIFY CHECK:", email, verified);
 
-    if (verified !== "true") {
+    if (String(verified) !== "true") {
       return res.status(400).json({
         error: "Email not verified"
       });
