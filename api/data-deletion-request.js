@@ -2,6 +2,10 @@ import { enableCors } from "../lib/cors";
 import { parseBody } from "../lib/body";
 import { redis } from "../lib/redis";
 
+function generateId() {
+  return Math.random().toString(36).substring(2, 10);
+}
+
 export default async function handler(req, res) {
   if (enableCors(req, res)) return;
 
@@ -17,18 +21,8 @@ export default async function handler(req, res) {
 
     email = email.trim().toLowerCase();
 
-    // ❌ đã submit rồi
-    const used = await redis.get(`used:${email}`);
-    if (used) {
-      return res.status(400).json({
-        error: "Email does not exist on system"
-      });
-    }
-
-    // 🔥 CHECK VERIFIED (FIX BUG CHÍNH)
+    // ✅ CHECK VERIFIED
     const verified = await redis.get(`verified:${email}`);
-
-    console.log("VERIFY CHECK:", email, verified);
 
     if (String(verified) !== "true") {
       return res.status(400).json({
@@ -36,17 +30,35 @@ export default async function handler(req, res) {
       });
     }
 
-    // 🔥 CONSUME (QUAN TRỌNG)
-    await redis.del(`verified:${email}`);
-    await redis.set(`used:${email}`, "true");
+    // 🔥 CHECK CASE ĐANG TỒN TẠI
+    let caseId = await redis.get(`active_case:${email}`);
 
-    // tạo code
-    const code = Buffer.from(
-      JSON.stringify({ email, ts: Date.now() })
-    ).toString("base64");
+    if (caseId) {
+      // đã có case → trả lại luôn (cho phép resume)
+      return res.json({
+        status_url: `${process.env.BASE_URL}/pages/user-data-deletion?code=${caseId}`
+      });
+    }
+
+    // 🔥 TẠO CASE MỚI
+    caseId = generateId();
+
+    const now = Date.now();
+
+    await redis.set(`case:${caseId}`, {
+      email,
+      created_at: now,
+      status: "processing"
+    });
+
+    // mapping email → case
+    await redis.set(`active_case:${email}`, caseId);
+
+    // consume verified
+    await redis.del(`verified:${email}`);
 
     return res.json({
-      status_url: `${process.env.BASE_URL}/pages/user-data-deletion?code=${code}`
+      status_url: `${process.env.BASE_URL}/pages/user-data-deletion?code=${caseId}`
     });
 
   } catch (err) {
