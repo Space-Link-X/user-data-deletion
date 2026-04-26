@@ -46,7 +46,7 @@ export default async function handler(req, res) {
     ).toString("base64");
 
     return res.json({
-      status_url: `${process.env.BASE_URL}/pages/user-data-deletion?code=${code}`
+      status_url: `/pages/user-data-deletion?code=${code}`
     });
 
   } catch (err) {
