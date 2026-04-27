@@ -6,20 +6,6 @@ function generateId() {
   return Math.random().toString(36).substring(2, 10);
 }
 
-function getIP(req) {
-  return (
-    req.headers["x-forwarded-for"]?.split(",")[0] ||
-    req.socket?.remoteAddress ||
-    "unknown"
-  );
-}
-
-async function rateLimit(key, limit = 3, window = 60) {
-  const count = await redis.incr(key);
-  if (count === 1) await redis.expire(key, window);
-  return count <= limit;
-}
-
 export default async function handler(req, res) {
   if (enableCors(req, res)) return;
 
@@ -34,24 +20,23 @@ export default async function handler(req, res) {
     }
 
     email = email.trim().toLowerCase();
-    const ip = getIP(req);
 
-    // 🔒 Rate limit (chặn spam mạnh)
-    if (
-      !(await rateLimit(`rate:req:email:${email}`)) ||
-      !(await rateLimit(`rate:req:ip:${ip}`))
-    ) {
-      return res.status(429).json({ error: "Too many requests" });
-    }
-
-    // ✅ CHECK VERIFIED
+    // =========================
+    // ✅ VERIFIED CHECK
+    // =========================
     const verified = await redis.get(`verified:${email}`);
+
     if (String(verified) !== "true") {
-      return res.status(400).json({ error: "Email not verified" });
+      return res.status(400).json({
+        error: "Email not verified"
+      });
     }
 
+    // =========================
     // 🔥 ACTIVE CASE
+    // =========================
     let caseId = await redis.get(`active_case:${email}`);
+
     if (caseId) {
       return res.json({
         status_url: `${process.env.BASE_URL}/pages/user-data-deletion?code=${caseId}`
@@ -59,28 +44,39 @@ export default async function handler(req, res) {
     }
 
     // =========================
-    // 🔥 COOLDOWN (FIX CHUẨN)
+    // 🔥 LOAD LAST CASE
     // =========================
     const lastCaseId = await redis.get(`last_case:${email}`);
+
+    let allowNew = true;
 
     if (lastCaseId) {
       const raw = await redis.get(`case:${lastCaseId}`);
       const lastCase = typeof raw === "string" ? JSON.parse(raw) : raw;
 
-      const customerCreated = await redis.get(`customer_created:${email}`);
-
       const caseCreated = lastCase?.created_at || 0;
 
-      // 👉 nếu KHÔNG có re-register
-      if (!customerCreated || Number(customerCreated) <= caseCreated) {
+      const customerCreated = Number(await redis.get(`customer_created:${email}`)) || 0;
+
+      // =========================
+      // 🔥 CORE LOGIC
+      // =========================
+
+      if (customerCreated > caseCreated) {
+        // ✅ user re-register → allow
+        allowNew = true;
+      } else {
+        // ❌ user cũ → check cooldown
         if (Date.now() - caseCreated < 24 * 60 * 60 * 1000) {
-          return res.status(429).json({
-            error: "You already requested recently"
-          });
+          allowNew = false;
         }
       }
+    }
 
-      // 👉 nếu customerCreated > caseCreated → bỏ cooldown
+    if (!allowNew) {
+      return res.status(429).json({
+        error: "You already requested recently"
+      });
     }
 
     // =========================
@@ -101,6 +97,9 @@ export default async function handler(req, res) {
     await redis.set(`last_case:${email}`, caseId, {
       ex: 60 * 60 * 24 * 30
     });
+
+    // 🔥 fallback: coi verify như re-register signal
+    await redis.set(`customer_created:${email}`, now);
 
     await redis.del(`verified:${email}`);
 
