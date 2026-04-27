@@ -3,7 +3,6 @@ import { parseBody } from "../lib/body";
 import { redis } from "../lib/redis";
 import { checkCustomer } from "../lib/shopify";
 
-// 🔥 detect email chuẩn
 function isEmail(str) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(str);
 }
@@ -35,10 +34,18 @@ export default async function handler(req, res) {
         return res.status(404).json({ error: "Email not found" });
       }
 
-      const caseId = await redis.get(`active_case:${email}`);
+      // 🔥 1. CHECK ACTIVE
+      let caseId = await redis.get(`active_case:${email}`);
+
+      // 🔥 2. FALLBACK → LAST CASE (FIX CHÍNH)
+      if (!caseId) {
+        caseId = await redis.get(`last_case:${email}`);
+      }
 
       if (!caseId) {
-        return res.status(404).json({ error: "No request found for this email" });
+        return res.status(404).json({
+          error: "No request found for this email"
+        });
       }
 
       return res.json({ code: caseId });
@@ -47,7 +54,6 @@ export default async function handler(req, res) {
     // =========================
     // 🔥 CASE 2: CODE
     // =========================
-
     const caseData = await redis.get(`case:${input}`);
 
     if (!caseData) {
