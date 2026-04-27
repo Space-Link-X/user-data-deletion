@@ -3,14 +3,9 @@ import { parseBody } from "../lib/body";
 import { redis } from "../lib/redis";
 import { checkCustomer } from "../lib/shopify";
 
-function tryDecodeBase64(str) {
-  try {
-    const decoded = JSON.parse(Buffer.from(str, "base64").toString());
-    if (decoded.email) return decoded.email.toLowerCase();
-    return null;
-  } catch {
-    return null;
-  }
+// 🔥 detect email chuẩn
+function isEmail(str) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(str);
 }
 
 export default async function handler(req, res) {
@@ -28,39 +23,38 @@ export default async function handler(req, res) {
 
     input = input.trim();
 
-    // 🔥 1. CHECK TRỰC TIẾP CASE ID
-    let caseData = await redis.get(`case:${input}`);
-    if (caseData) {
-      return res.json({ code: input });
-    }
+    // =========================
+    // 🔥 CASE 1: EMAIL
+    // =========================
+    if (isEmail(input)) {
+      const email = input.toLowerCase();
 
-    // 🔥 2. THỬ DECODE BASE64 (OLD CODE SUPPORT)
-    const emailFromCode = tryDecodeBase64(input);
+      const exists = await checkCustomer(email);
 
-    if (emailFromCode) {
-      const caseId = await redis.get(`active_case:${emailFromCode}`);
-
-      if (caseId) {
-        return res.json({ code: caseId });
+      if (!exists) {
+        return res.status(404).json({ error: "Email not found" });
       }
+
+      const caseId = await redis.get(`active_case:${email}`);
+
+      if (!caseId) {
+        return res.status(404).json({ error: "No request found for this email" });
+      }
+
+      return res.json({ code: caseId });
     }
 
-    // 🔥 3. COI NHƯ EMAIL
-    const email = input.toLowerCase();
+    // =========================
+    // 🔥 CASE 2: CODE
+    // =========================
 
-    const exists = await checkCustomer(email);
+    const caseData = await redis.get(`case:${input}`);
 
-    if (!exists) {
-      return res.status(404).json({ error: "Email not found" });
+    if (!caseData) {
+      return res.status(404).json({ error: "Invalid reference code" });
     }
 
-    const caseId = await redis.get(`active_case:${email}`);
-
-    if (!caseId) {
-      return res.status(404).json({ error: "No request found for this email" });
-    }
-
-    return res.json({ code: caseId });
+    return res.json({ code: input });
 
   } catch (err) {
     console.error("RESOLVE ERROR:", err);
