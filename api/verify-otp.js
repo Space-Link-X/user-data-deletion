@@ -34,16 +34,17 @@ export default async function handler(req, res) {
 
     await redis.del(`otp:${email}`);
 
-    const now = Date.now();
     const token = generateToken();
 
-    // 🔥 ONE-TIME TOKEN
-    await redis.set(`verified:${email}`, token, { ex: 300 });
+    // 🔥 store token (one-time)
+    await redis.set(`verify_token:${token}`, email, {
+      ex: 300
+    });
 
-    // 🔥 SESSION
-    await redis.set(`verify_session:${email}`, now, { ex: 600 });
-
-    return res.json({ success: true });
+    return res.json({
+      success: true,
+      verify_token: token
+    });
 
   } catch (err) {
     console.error(err);
