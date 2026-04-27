@@ -1,7 +1,6 @@
 import { enableCors } from "../lib/cors";
 import { parseBody } from "../lib/body";
 import { redis } from "../lib/redis";
-import { getCustomer } from "../lib/shopify";
 
 function generateId() {
   return Math.random().toString(36).substring(2, 10);
@@ -15,7 +14,7 @@ function getIP(req) {
   );
 }
 
-async function rateLimit(key, limit = 5, window = 60) {
+async function rateLimit(key, limit = 3, window = 60) {
   const count = await redis.incr(key);
   if (count === 1) await redis.expire(key, window);
   return count <= limit;
@@ -37,7 +36,7 @@ export default async function handler(req, res) {
     email = email.trim().toLowerCase();
     const ip = getIP(req);
 
-    // 🔒 Rate limit
+    // 🔒 Rate limit (chặn spam mạnh)
     if (
       !(await rateLimit(`rate:req:email:${email}`)) ||
       !(await rateLimit(`rate:req:ip:${ip}`))
@@ -45,7 +44,7 @@ export default async function handler(req, res) {
       return res.status(429).json({ error: "Too many requests" });
     }
 
-    // ✅ VERIFIED
+    // ✅ CHECK VERIFIED
     const verified = await redis.get(`verified:${email}`);
     if (String(verified) !== "true") {
       return res.status(400).json({ error: "Email not verified" });
@@ -60,7 +59,7 @@ export default async function handler(req, res) {
     }
 
     // =========================
-    // 🔥 COOLDOWN FIX (QUAN TRỌNG)
+    // 🔥 COOLDOWN (FIX CHUẨN)
     // =========================
     const lastCaseId = await redis.get(`last_case:${email}`);
 
@@ -68,30 +67,20 @@ export default async function handler(req, res) {
       const raw = await redis.get(`case:${lastCaseId}`);
       const lastCase = typeof raw === "string" ? JSON.parse(raw) : raw;
 
-      let customer = null;
-      try {
-        customer = await getCustomer(email);
-      } catch {}
+      const customerCreated = await redis.get(`customer_created:${email}`);
 
-      // 👉 nếu user đã re-register → bỏ qua cooldown
-      if (
-        customer &&
-        customer.created_at &&
-        lastCase?.created_at
-      ) {
-        const customerCreated = new Date(customer.created_at).getTime();
-        const caseCreated = lastCase.created_at;
+      const caseCreated = lastCase?.created_at || 0;
 
-        if (customerCreated <= caseCreated) {
-          // 👉 user chưa re-register → mới check cooldown
-          if (Date.now() - caseCreated < 24 * 60 * 60 * 1000) {
-            return res.status(429).json({
-              error: "You already requested recently"
-            });
-          }
+      // 👉 nếu KHÔNG có re-register
+      if (!customerCreated || Number(customerCreated) <= caseCreated) {
+        if (Date.now() - caseCreated < 24 * 60 * 60 * 1000) {
+          return res.status(429).json({
+            error: "You already requested recently"
+          });
         }
-        // nếu customerCreated > caseCreated → bỏ cooldown
       }
+
+      // 👉 nếu customerCreated > caseCreated → bỏ cooldown
     }
 
     // =========================
