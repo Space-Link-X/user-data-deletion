@@ -1,26 +1,62 @@
-import { enableCors } from "../lib/cors";
+import crypto from "crypto";
 import { redis } from "../lib/redis";
 
+export const config = {
+  api: {
+    bodyParser: false, // 🔥 bắt buộc
+  },
+};
+
+function verifyShopifyWebhook(rawBody, hmacHeader) {
+  const digest = crypto
+    .createHmac("sha256", process.env.SHOPIFY_WEBHOOK_SECRET)
+    .update(rawBody, "utf8")
+    .digest("base64");
+
+  return crypto.timingSafeEqual(
+    Buffer.from(digest),
+    Buffer.from(hmacHeader)
+  );
+}
+
 export default async function handler(req, res) {
-  if (enableCors(req, res)) return;
-
   try {
-    const body = req.body;
+    const hmac = req.headers["x-shopify-hmac-sha256"];
 
-    const customer = typeof body === "string"
-      ? JSON.parse(body)
-      : body;
+    if (!hmac) {
+      return res.status(401).end("Missing HMAC");
+    }
 
-    const email = customer?.email?.toLowerCase();
+    let raw = "";
+
+    await new Promise((resolve) => {
+      req.on("data", (chunk) => {
+        raw += chunk;
+      });
+      req.on("end", resolve);
+    });
+
+    // 🔒 VERIFY SIGNATURE
+    const isValid = verifyShopifyWebhook(raw, hmac);
+
+    if (!isValid) {
+      return res.status(401).end("Invalid signature");
+    }
+
+    const data = JSON.parse(raw);
+
+    const email = data?.email?.toLowerCase();
 
     if (!email) {
       return res.status(200).end();
     }
 
-    const createdAt = new Date(customer.created_at).getTime();
+    const createdAt = new Date(data.created_at).getTime();
 
-    // 🔥 LƯU TIMESTAMP RE-REGISTER
+    // 🔥 SAVE RE-REGISTER TIMESTAMP
     await redis.set(`customer_created:${email}`, createdAt);
+
+    console.log("✅ Webhook OK:", email);
 
     return res.status(200).end();
 
