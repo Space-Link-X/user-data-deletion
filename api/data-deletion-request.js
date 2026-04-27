@@ -22,13 +22,13 @@ export default async function handler(req, res) {
     email = email.trim().toLowerCase();
 
     // =========================
-    // ✅ VERIFIED
+    // 🔥 REQUIRE VERIFIED TOKEN
     // =========================
-    const verified = await redis.get(`verified:${email}`);
+    const verifiedToken = await redis.get(`verified:${email}`);
 
-    if (String(verified) !== "true") {
-      return res.status(400).json({
-        error: "Email not verified"
+    if (!verifiedToken) {
+      return res.status(403).json({
+        error: "Verification required"
       });
     }
 
@@ -38,13 +38,16 @@ export default async function handler(req, res) {
     let caseId = await redis.get(`active_case:${email}`);
 
     if (caseId) {
+      // consume token để tránh spam
+      await redis.del(`verified:${email}`);
+
       return res.json({
         status_url: `${process.env.BASE_URL}/pages/user-data-deletion?code=${caseId}`
       });
     }
 
     // =========================
-    // 🔥 LOAD LAST CASE
+    // 🔥 LAST CASE CHECK
     // =========================
     const lastCaseId = await redis.get(`last_case:${email}`);
 
@@ -60,15 +63,11 @@ export default async function handler(req, res) {
         await redis.get(`verify_session:${email}`)
       ) || 0;
 
-      // =========================
-      // 🔥 CORE FIX
-      // =========================
-
       if (verifySession > caseCreated) {
-        // ✅ user vừa verify → ALLOW
+        // ✅ mới verify → cho phép
         allowNew = true;
       } else {
-        // ❌ user cũ → cooldown
+        // ❌ chưa verify lại → block
         if (Date.now() - caseCreated < 24 * 60 * 60 * 1000) {
           allowNew = false;
         }
@@ -100,7 +99,7 @@ export default async function handler(req, res) {
       ex: 60 * 60 * 24 * 30
     });
 
-    // consume verified + session
+    // 🔥 consume token + session
     await redis.del(`verified:${email}`);
     await redis.del(`verify_session:${email}`);
 
