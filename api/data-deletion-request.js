@@ -22,11 +22,12 @@ export default async function handler(req, res) {
     email = email.trim().toLowerCase();
 
     // =========================
-    // ✅ VERIFIED CHECK
+    // 🔥 VERIFIED (TIMESTAMP)
     // =========================
-    const verified = await redis.get(`verified:${email}`);
+    const verifiedAtRaw = await redis.get(`verified:${email}`);
+    const verifiedAt = Number(verifiedAtRaw);
 
-    if (String(verified) !== "true") {
+    if (!verifiedAt) {
       return res.status(400).json({
         error: "Email not verified"
       });
@@ -48,35 +49,24 @@ export default async function handler(req, res) {
     // =========================
     const lastCaseId = await redis.get(`last_case:${email}`);
 
-    let allowNew = true;
-
     if (lastCaseId) {
       const raw = await redis.get(`case:${lastCaseId}`);
       const lastCase = typeof raw === "string" ? JSON.parse(raw) : raw;
 
       const caseCreated = lastCase?.created_at || 0;
 
-      const customerCreated = Number(await redis.get(`customer_created:${email}`)) || 0;
-
       // =========================
-      // 🔥 CORE LOGIC
+      // 🔥 CORE FIX (RE-LOGIN LOGIC)
       // =========================
-
-      if (customerCreated > caseCreated) {
-        // ✅ user re-register → allow
-        allowNew = true;
-      } else {
-        // ❌ user cũ → check cooldown
+      if (verifiedAt <= caseCreated) {
+        // ❌ chưa login lại → apply cooldown
         if (Date.now() - caseCreated < 24 * 60 * 60 * 1000) {
-          allowNew = false;
+          return res.status(429).json({
+            error: "You already requested recently"
+          });
         }
       }
-    }
-
-    if (!allowNew) {
-      return res.status(429).json({
-        error: "You already requested recently"
-      });
+      // nếu verifiedAt > caseCreated → PASS
     }
 
     // =========================
@@ -98,9 +88,7 @@ export default async function handler(req, res) {
       ex: 60 * 60 * 24 * 30
     });
 
-    // 🔥 fallback: coi verify như re-register signal
-    await redis.set(`customer_created:${email}`, now);
-
+    // 🔥 consume verified
     await redis.del(`verified:${email}`);
 
     return res.json({
