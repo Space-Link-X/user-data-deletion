@@ -34,7 +34,6 @@ export default async function handler(req, res) {
     let caseId = await redis.get(`active_case:${email}`);
 
     if (caseId) {
-      // đã có case → trả lại luôn (cho phép resume)
       return res.json({
         status_url: `${process.env.BASE_URL}/pages/user-data-deletion?code=${caseId}`
       });
@@ -42,17 +41,20 @@ export default async function handler(req, res) {
 
     // 🔥 TẠO CASE MỚI
     caseId = generateId();
-
     const now = Date.now();
 
     await redis.set(`case:${caseId}`, {
       email,
       created_at: now,
-      status: "processing"
+      status: "processing",
+      progress: 0
     });
 
-    // mapping email → case
+    // 🔥 mapping real-time
     await redis.set(`active_case:${email}`, caseId);
+
+    // 🔥 mapping lâu dài (QUAN TRỌNG FIX BUG)
+    await redis.set(`last_case:${email}`, caseId);
 
     // consume verified
     await redis.del(`verified:${email}`);
