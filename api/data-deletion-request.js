@@ -22,12 +22,11 @@ export default async function handler(req, res) {
     email = email.trim().toLowerCase();
 
     // =========================
-    // 🔥 VERIFIED (TIMESTAMP)
+    // ✅ VERIFIED
     // =========================
-    const verifiedAtRaw = await redis.get(`verified:${email}`);
-    const verifiedAt = Number(verifiedAtRaw);
+    const verified = await redis.get(`verified:${email}`);
 
-    if (!verifiedAt) {
+    if (String(verified) !== "true") {
       return res.status(400).json({
         error: "Email not verified"
       });
@@ -49,31 +48,44 @@ export default async function handler(req, res) {
     // =========================
     const lastCaseId = await redis.get(`last_case:${email}`);
 
+    let allowNew = true;
+
     if (lastCaseId) {
       const raw = await redis.get(`case:${lastCaseId}`);
       const lastCase = typeof raw === "string" ? JSON.parse(raw) : raw;
 
       const caseCreated = lastCase?.created_at || 0;
 
+      const verifySession = Number(
+        await redis.get(`verify_session:${email}`)
+      ) || 0;
+
       // =========================
-      // 🔥 CORE FIX (RE-LOGIN LOGIC)
+      // 🔥 CORE FIX
       // =========================
-      if (verifiedAt <= caseCreated) {
-        // ❌ chưa login lại → apply cooldown
+
+      if (verifySession > caseCreated) {
+        // ✅ user vừa verify → ALLOW
+        allowNew = true;
+      } else {
+        // ❌ user cũ → cooldown
         if (Date.now() - caseCreated < 24 * 60 * 60 * 1000) {
-          return res.status(429).json({
-            error: "You already requested recently"
-          });
+          allowNew = false;
         }
       }
-      // nếu verifiedAt > caseCreated → PASS
+    }
+
+    if (!allowNew) {
+      return res.status(429).json({
+        error: "You already requested recently"
+      });
     }
 
     // =========================
-    // 🔥 CREATE NEW CASE
+    // 🔥 CREATE CASE
     // =========================
-    caseId = generateId();
     const now = Date.now();
+    caseId = generateId();
 
     await redis.set(`case:${caseId}`, {
       email,
@@ -88,8 +100,9 @@ export default async function handler(req, res) {
       ex: 60 * 60 * 24 * 30
     });
 
-    // 🔥 consume verified
+    // consume verified + session
     await redis.del(`verified:${email}`);
+    await redis.del(`verify_session:${email}`);
 
     return res.json({
       status_url: `${process.env.BASE_URL}/pages/user-data-deletion?code=${caseId}`
