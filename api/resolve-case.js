@@ -4,13 +4,13 @@ import { redis } from "../lib/redis";
 import { checkCustomer, getCustomer } from "../lib/shopify";
 
 // =========================
-// 🔥 CONFIG
+// CONFIG
 // =========================
-const RATE_LIMIT_MAX = 5;        // max request
-const RATE_LIMIT_WINDOW = 60;    // seconds
+const RATE_LIMIT_MAX = 5;
+const RATE_LIMIT_WINDOW = 60;
 
 // =========================
-// 🔥 HELPERS
+// HELPERS
 // =========================
 function isEmail(str) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(str);
@@ -24,7 +24,6 @@ function getIP(req) {
   );
 }
 
-// 🔥 Rate limit (email hoặc IP)
 async function checkRateLimit(key) {
   const count = await redis.incr(key);
 
@@ -32,15 +31,11 @@ async function checkRateLimit(key) {
     await redis.expire(key, RATE_LIMIT_WINDOW);
   }
 
-  if (count > RATE_LIMIT_MAX) {
-    return false;
-  }
-
-  return true;
+  return count <= RATE_LIMIT_MAX;
 }
 
 // =========================
-// 🔥 MAIN
+// MAIN
 // =========================
 export default async function handler(req, res) {
   if (enableCors(req, res)) return;
@@ -56,40 +51,35 @@ export default async function handler(req, res) {
     }
 
     input = input.trim();
-
     const ip = getIP(req);
 
     // =========================
-    // 🔥 CASE 1: EMAIL
+    // EMAIL CASE
     // =========================
     if (isEmail(input)) {
       const email = input.toLowerCase();
 
-      // 🔒 Rate limit email + IP
+      // 🔒 Rate limit
       const okEmail = await checkRateLimit(`rate:email:${email}`);
       const okIP = await checkRateLimit(`rate:ip:${ip}`);
 
       if (!okEmail || !okIP) {
         return res.status(429).json({
-          error: "Too many requests, please try again later"
+          error: "Too many requests"
         });
       }
 
-      // 🔍 Check customer tồn tại
+      // 🔍 Check customer exists
       const exists = await checkCustomer(email);
 
       if (!exists) {
         return res.status(404).json({ error: "Email not found" });
       }
 
-      // =========================
-      // 🔥 1. CHECK ACTIVE CASE
-      // =========================
+      // 🔥 ACTIVE CASE
       let caseId = await redis.get(`active_case:${email}`);
 
-      // =========================
-      // 🔥 2. FALLBACK → LAST CASE
-      // =========================
+      // 🔥 FALLBACK
       if (!caseId) {
         caseId = await redis.get(`last_case:${email}`);
       }
@@ -100,46 +90,55 @@ export default async function handler(req, res) {
         });
       }
 
-      // =========================
-      // 🔥 3. LOAD CASE DATA
-      // =========================
+      // 🔥 LOAD CASE
       const caseData = await redis.get(`case:${caseId}`);
 
-      if (!caseData) {
+      if (!caseData || !caseData.created_at) {
         return res.status(404).json({
           error: "Case not found"
         });
       }
 
       // =========================
-      // 🔥 4. TIMESTAMP VALIDATION (FIX RE-REGISTER)
+      // 🔥 SAFE CUSTOMER FETCH (FIX CRASH)
       // =========================
-      const customer = await getCustomer(email);
+      let customer = null;
 
-      if (customer && customer.created_at) {
+      try {
+        customer = await getCustomer(email);
+      } catch (e) {
+        console.error("getCustomer error:", e);
+        customer = null; // fallback
+      }
+
+      // =========================
+      // 🔥 TIMESTAMP CHECK
+      // =========================
+      if (
+        customer &&
+        customer.created_at &&
+        caseData.created_at
+      ) {
         const customerCreated = new Date(customer.created_at).getTime();
         const caseCreated = caseData.created_at;
 
+        // ❌ user đã đăng ký lại → invalidate case cũ
         if (customerCreated > caseCreated) {
-          // ❌ case cũ → invalidate
           return res.status(404).json({
             error: "No active deletion request found"
           });
         }
       }
 
-      // =========================
-      // ✅ VALID CASE
-      // =========================
+      // ✅ OK
       return res.json({ code: caseId });
     }
 
     // =========================
-    // 🔥 CASE 2: CODE
+    // CODE CASE
     // =========================
     const code = input;
 
-    // 🔒 Rate limit theo IP
     const okIP = await checkRateLimit(`rate:ip:${ip}`);
 
     if (!okIP) {
