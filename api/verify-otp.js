@@ -36,9 +36,13 @@ export default async function handler(req, res) {
 
     const token = generateToken();
 
-    // 🔥 store token (one-time)
     await redis.set(`verify_token:${token}`, email, {
       ex: 300
+    });
+
+    // 🔥 KEY MỚI (QUAN TRỌNG)
+    await redis.set(`verify_pass:${email}`, "true", {
+      ex: 120
     });
 
     return res.json({
