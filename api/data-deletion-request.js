@@ -22,7 +22,7 @@ export default async function handler(req, res) {
     email = email.trim().toLowerCase();
 
     // =========================
-    // 🔥 VERIFY TOKEN CHECK
+    // 🔥 VERIFY TOKEN (ANTI-SPAM)
     // =========================
     const tokenEmail = await redis.get(`verify_token:${verify_token}`);
 
@@ -32,7 +32,7 @@ export default async function handler(req, res) {
       });
     }
 
-    // 🔥 consume token (ANTI-SPAM CORE)
+    // 🔥 consume token ngay
     await redis.del(`verify_token:${verify_token}`);
 
     // =========================
@@ -47,22 +47,10 @@ export default async function handler(req, res) {
     }
 
     // =========================
-    // 🔥 COOLDOWN
+    // 🔥 BỎ COOLDOWN KHI VERIFIED
     // =========================
-    const lastCaseId = await redis.get(`last_case:${email}`);
-
-    if (lastCaseId) {
-      const raw = await redis.get(`case:${lastCaseId}`);
-      const lastCase = typeof raw === "string" ? JSON.parse(raw) : raw;
-
-      const caseCreated = lastCase?.created_at || 0;
-
-      if (Date.now() - caseCreated < 24 * 60 * 60 * 1000) {
-        return res.status(429).json({
-          error: "You already requested recently"
-        });
-      }
-    }
+    // ❌ KHÔNG check cooldown nữa
+    // vì verify_token đã chứng minh user intent mới
 
     // =========================
     // 🔥 CREATE CASE
