@@ -22,7 +22,7 @@ export default async function handler(req, res) {
     email = email.trim().toLowerCase();
 
     // =========================
-    // 🔥 VERIFY TOKEN (ANTI-SPAM)
+    // 🔥 TOKEN CHECK
     // =========================
     const tokenEmail = await redis.get(`verify_token:${verify_token}`);
 
@@ -32,7 +32,7 @@ export default async function handler(req, res) {
       });
     }
 
-    // 🔥 consume token ngay
+    // consume token
     await redis.del(`verify_token:${verify_token}`);
 
     // =========================
@@ -41,16 +41,43 @@ export default async function handler(req, res) {
     let caseId = await redis.get(`active_case:${email}`);
 
     if (caseId) {
+      await redis.del(`verify_pass:${email}`);
       return res.json({
         status_url: `${process.env.BASE_URL}/pages/user-data-deletion?code=${caseId}`
       });
     }
 
     // =========================
-    // 🔥 BỎ COOLDOWN KHI VERIFIED
+    // 🔥 CHECK VERIFY PASS (BYPASS 1 LẦN)
     // =========================
-    // ❌ KHÔNG check cooldown nữa
-    // vì verify_token đã chứng minh user intent mới
+    const verifyPass = await redis.get(`verify_pass:${email}`);
+
+    const lastCaseId = await redis.get(`last_case:${email}`);
+
+    let allow = true;
+
+    if (lastCaseId) {
+      const raw = await redis.get(`case:${lastCaseId}`);
+      const lastCase = typeof raw === "string" ? JSON.parse(raw) : raw;
+
+      const caseCreated = lastCase?.created_at || 0;
+
+      if (verifyPass === "true") {
+        // ✅ bypass cooldown
+        allow = true;
+      } else {
+        // ❌ apply cooldown
+        if (Date.now() - caseCreated < 24 * 60 * 60 * 1000) {
+          allow = false;
+        }
+      }
+    }
+
+    if (!allow) {
+      return res.status(429).json({
+        error: "You already requested recently"
+      });
+    }
 
     // =========================
     // 🔥 CREATE CASE
@@ -70,6 +97,9 @@ export default async function handler(req, res) {
     await redis.set(`last_case:${email}`, caseId, {
       ex: 60 * 60 * 24 * 30
     });
+
+    // 🔥 consume verify_pass (QUAN TRỌNG)
+    await redis.del(`verify_pass:${email}`);
 
     return res.json({
       status_url: `${process.env.BASE_URL}/pages/user-data-deletion?code=${caseId}`
