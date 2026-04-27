@@ -36,7 +36,7 @@ export default async function handler(req, res) {
     // 🔥 VERIFIED (5 phút)
     await redis.set(`verified:${email}`, "true", { ex: 300 });
 
-    // 🔥 VERIFY SESSION (QUAN TRỌNG)
+    // 🔥 VERIFY SESSION (KEY QUAN TRỌNG)
     await redis.set(`verify_session:${email}`, now, {
       ex: 600 // 10 phút
     });
@@ -44,7 +44,7 @@ export default async function handler(req, res) {
     return res.json({ success: true });
 
   } catch (err) {
-    console.error(err);
+    console.error("VERIFY OTP ERROR:", err);
     return res.status(500).json({ error: "Server error" });
   }
 }
