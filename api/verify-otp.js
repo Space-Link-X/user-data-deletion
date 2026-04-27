@@ -28,11 +28,18 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: "Invalid OTP" });
     }
 
-    // 🔥 ONE-TIME OTP
+    // 🔥 clear OTP
     await redis.del(`otp:${email}`);
 
-    // 🔥 VERIFIED chỉ sống 5 phút
+    const now = Date.now();
+
+    // 🔥 VERIFIED (5 phút)
     await redis.set(`verified:${email}`, "true", { ex: 300 });
+
+    // 🔥 VERIFY SESSION (QUAN TRỌNG)
+    await redis.set(`verify_session:${email}`, now, {
+      ex: 600 // 10 phút
+    });
 
     return res.json({ success: true });
 
