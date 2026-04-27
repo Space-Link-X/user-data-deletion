@@ -13,24 +13,27 @@ export default async function handler(req, res) {
     const body = parseBody(req, res);
     if (!body) return;
 
-    let { email } = body;
+    let { email, verify_token } = body;
 
-    if (!email) {
-      return res.status(400).json({ error: "Email required" });
+    if (!email || !verify_token) {
+      return res.status(400).json({ error: "Missing data" });
     }
 
     email = email.trim().toLowerCase();
 
     // =========================
-    // 🔥 REQUIRE VERIFIED TOKEN
+    // 🔥 VERIFY TOKEN CHECK
     // =========================
-    const verifiedToken = await redis.get(`verified:${email}`);
+    const tokenEmail = await redis.get(`verify_token:${verify_token}`);
 
-    if (!verifiedToken) {
+    if (!tokenEmail || tokenEmail !== email) {
       return res.status(403).json({
-        error: "Verification required"
+        error: "Invalid or expired verification"
       });
     }
+
+    // 🔥 consume token (ANTI-SPAM CORE)
+    await redis.del(`verify_token:${verify_token}`);
 
     // =========================
     // 🔥 ACTIVE CASE
@@ -38,20 +41,15 @@ export default async function handler(req, res) {
     let caseId = await redis.get(`active_case:${email}`);
 
     if (caseId) {
-      // consume token để tránh spam
-      await redis.del(`verified:${email}`);
-
       return res.json({
         status_url: `${process.env.BASE_URL}/pages/user-data-deletion?code=${caseId}`
       });
     }
 
     // =========================
-    // 🔥 LAST CASE CHECK
+    // 🔥 COOLDOWN
     // =========================
     const lastCaseId = await redis.get(`last_case:${email}`);
-
-    let allowNew = true;
 
     if (lastCaseId) {
       const raw = await redis.get(`case:${lastCaseId}`);
@@ -59,25 +57,11 @@ export default async function handler(req, res) {
 
       const caseCreated = lastCase?.created_at || 0;
 
-      const verifySession = Number(
-        await redis.get(`verify_session:${email}`)
-      ) || 0;
-
-      if (verifySession > caseCreated) {
-        // ✅ mới verify → cho phép
-        allowNew = true;
-      } else {
-        // ❌ chưa verify lại → block
-        if (Date.now() - caseCreated < 24 * 60 * 60 * 1000) {
-          allowNew = false;
-        }
+      if (Date.now() - caseCreated < 24 * 60 * 60 * 1000) {
+        return res.status(429).json({
+          error: "You already requested recently"
+        });
       }
-    }
-
-    if (!allowNew) {
-      return res.status(429).json({
-        error: "You already requested recently"
-      });
     }
 
     // =========================
@@ -98,10 +82,6 @@ export default async function handler(req, res) {
     await redis.set(`last_case:${email}`, caseId, {
       ex: 60 * 60 * 24 * 30
     });
-
-    // 🔥 consume token + session
-    await redis.del(`verified:${email}`);
-    await redis.del(`verify_session:${email}`);
 
     return res.json({
       status_url: `${process.env.BASE_URL}/pages/user-data-deletion?code=${caseId}`
