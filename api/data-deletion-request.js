@@ -1,6 +1,7 @@
 import { enableCors } from "../lib/cors";
 import { parseBody } from "../lib/body";
 import { redis } from "../lib/redis";
+import { getCustomer } from "../lib/shopify";
 
 function generateId() {
   return Math.random().toString(36).substring(2, 10);
@@ -14,16 +15,10 @@ function getIP(req) {
   );
 }
 
-async function checkRateLimit(key) {
+async function rateLimit(key, limit = 5, window = 60) {
   const count = await redis.incr(key);
-
-  if (count === 1) {
-    await redis.expire(key, 60);
-  }
-
-  if (count > 5) return false;
-
-  return true;
+  if (count === 1) await redis.expire(key, window);
+  return count <= limit;
 }
 
 export default async function handler(req, res) {
@@ -40,51 +35,68 @@ export default async function handler(req, res) {
     }
 
     email = email.trim().toLowerCase();
-
     const ip = getIP(req);
 
     // 🔒 Rate limit
-    const okEmail = await checkRateLimit(`rate:req:email:${email}`);
-    const okIP = await checkRateLimit(`rate:req:ip:${ip}`);
-
-    if (!okEmail || !okIP) {
-      return res.status(429).json({
-        error: "Too many requests"
-      });
+    if (
+      !(await rateLimit(`rate:req:email:${email}`)) ||
+      !(await rateLimit(`rate:req:ip:${ip}`))
+    ) {
+      return res.status(429).json({ error: "Too many requests" });
     }
 
-    // ✅ CHECK VERIFIED
+    // ✅ VERIFIED
     const verified = await redis.get(`verified:${email}`);
-
     if (String(verified) !== "true") {
-      return res.status(400).json({
-        error: "Email not verified"
-      });
+      return res.status(400).json({ error: "Email not verified" });
     }
 
-    // 🔥 CHECK ACTIVE CASE
+    // 🔥 ACTIVE CASE
     let caseId = await redis.get(`active_case:${email}`);
-
     if (caseId) {
       return res.json({
         status_url: `${process.env.BASE_URL}/pages/user-data-deletion?code=${caseId}`
       });
     }
 
-    // 🔥 COOLDOWN (24h)
+    // =========================
+    // 🔥 COOLDOWN FIX (QUAN TRỌNG)
+    // =========================
     const lastCaseId = await redis.get(`last_case:${email}`);
 
     if (lastCaseId) {
-      const lastCase = await redis.get(`case:${lastCaseId}`);
+      const raw = await redis.get(`case:${lastCaseId}`);
+      const lastCase = typeof raw === "string" ? JSON.parse(raw) : raw;
 
-      if (lastCase && Date.now() - lastCase.created_at < 24 * 60 * 60 * 1000) {
-        return res.status(429).json({
-          error: "You already requested recently"
-        });
+      let customer = null;
+      try {
+        customer = await getCustomer(email);
+      } catch {}
+
+      // 👉 nếu user đã re-register → bỏ qua cooldown
+      if (
+        customer &&
+        customer.created_at &&
+        lastCase?.created_at
+      ) {
+        const customerCreated = new Date(customer.created_at).getTime();
+        const caseCreated = lastCase.created_at;
+
+        if (customerCreated <= caseCreated) {
+          // 👉 user chưa re-register → mới check cooldown
+          if (Date.now() - caseCreated < 24 * 60 * 60 * 1000) {
+            return res.status(429).json({
+              error: "You already requested recently"
+            });
+          }
+        }
+        // nếu customerCreated > caseCreated → bỏ cooldown
       }
     }
 
+    // =========================
     // 🔥 CREATE NEW CASE
+    // =========================
     caseId = generateId();
     const now = Date.now();
 
@@ -95,15 +107,12 @@ export default async function handler(req, res) {
       progress: 0
     });
 
-    // real-time mapping
     await redis.set(`active_case:${email}`, caseId);
 
-    // 🔥 persistent mapping (TTL 30 days)
     await redis.set(`last_case:${email}`, caseId, {
       ex: 60 * 60 * 24 * 30
     });
 
-    // consume verified
     await redis.del(`verified:${email}`);
 
     return res.json({
