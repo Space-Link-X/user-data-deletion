@@ -6,7 +6,7 @@ function generateId() {
   return Math.random().toString(36).substring(2, 10);
 }
 
-const COOLDOWN_MS = 24 * 60 * 60 * 1000; // 24h
+const COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
 export default async function handler(req, res) {
   if (enableCors(req, res)) return;
@@ -23,9 +23,7 @@ export default async function handler(req, res) {
 
     email = email.trim().toLowerCase();
 
-    // =========================
-    // 1. VERIFY TOKEN
-    // =========================
+    // token check
     const tokenEmail = await redis.get(`verify_token:${verify_token}`);
 
     if (!tokenEmail || tokenEmail !== email) {
@@ -34,55 +32,46 @@ export default async function handler(req, res) {
       });
     }
 
-    // consume token ngay
     await redis.del(`verify_token:${verify_token}`);
 
-    // =========================
-    // 2. VERIFY PASS
-    // =========================
-    const verifyPass =
-      String(await redis.get(`verify_pass:${email}`)) === "true";
+    const verifyTime = Number(
+      await redis.get(`verify_pass:${email}`) || 0
+    );
 
-    // =========================
-    // 3. ACTIVE CASE
-    // =========================
-    let activeCaseId = await redis.get(`active_case:${email}`);
-
-    if (activeCaseId) {
-      if (verifyPass) {
-        // user re-login + verify lại
-        // reset case cũ
-        await redis.del(`active_case:${email}`);
-      } else {
-        return res.json({
-          status_url: `${process.env.BASE_URL}/pages/user-data-deletion?code=${activeCaseId}`
-        });
-      }
-    }
-
-    // =========================
-    // 4. LAST CASE / COOLDOWN
-    // =========================
     const lastCaseId = await redis.get(`last_case:${email}`);
 
-    if (lastCaseId && !verifyPass) {
+    let bypass = false;
+
+    if (lastCaseId) {
       const raw = await redis.get(`case:${lastCaseId}`);
-      const lastCase = typeof raw === "string" ? JSON.parse(raw) : raw;
+      const lastCase =
+        typeof raw === "string" ? JSON.parse(raw) : raw;
 
       const createdAt = Number(lastCase?.created_at || 0);
 
-      if (Date.now() - createdAt < COOLDOWN_MS) {
-        return res.status(429).json({
-          error: "You already requested recently"
-        });
+      // 🔥 chỉ verify mới sau submit cũ mới bypass
+      if (verifyTime > createdAt) {
+        bypass = true;
+      } else {
+        if (Date.now() - createdAt < COOLDOWN_MS) {
+          return res.status(429).json({
+            error: "You already requested recently"
+          });
+        }
       }
     }
 
-    // =========================
-    // 5. CREATE NEW CASE
-    // =========================
-    const now = Date.now();
+    const activeCase = await redis.get(`active_case:${email}`);
+
+    if (activeCase && !bypass) {
+      return res.json({
+        status_url:
+          `${process.env.BASE_URL}/pages/user-data-deletion?code=${activeCase}`
+      });
+    }
+
     const caseId = generateId();
+    const now = Date.now();
 
     await redis.set(`case:${caseId}`, {
       email,
@@ -97,9 +86,7 @@ export default async function handler(req, res) {
       ex: 60 * 60 * 24 * 30
     });
 
-    // =========================
-    // 6. CONSUME VERIFY PASS
-    // =========================
+    // consume verify pass
     await redis.del(`verify_pass:${email}`);
 
     return res.json({
@@ -108,8 +95,7 @@ export default async function handler(req, res) {
     });
 
   } catch (err) {
-    console.error("SUBMIT ERROR:", err);
-
+    console.error(err);
     return res.status(500).json({
       error: "Server error"
     });
