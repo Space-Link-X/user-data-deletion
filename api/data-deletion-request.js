@@ -2,114 +2,111 @@ import { enableCors } from "../lib/cors";
 import { parseBody } from "../lib/body";
 import { redis } from "../lib/redis";
 
-function generateId(){
-  return Math.random().toString(36).substring(2,10);
+function generateId() {
+  return Math.random().toString(36).substring(2, 10);
 }
 
-const COOLDOWN_MS = 24 * 60 * 60 * 1000;
+export default async function handler(req, res) {
+  if (enableCors(req, res)) return;
 
-export default async function handler(req,res){
-  if(enableCors(req,res)) return;
+  try {
+    const body = parseBody(req, res);
+    if (!body) return;
 
-  try{
-    const body = parseBody(req,res);
-    if(!body) return;
+    let { email, verify_token } = body;
 
-    let { email, verify_token, login_session } = body;
-
-    if(!email || !verify_token || !login_session){
-      return res.status(400).json({
-        error:"Missing authentication"
-      });
+    if (!email || !verify_token) {
+      return res.status(400).json({ error: "Missing data" });
     }
 
     email = email.trim().toLowerCase();
 
     // =========================
-    // VERIFY TOKEN
+    // 🔥 TOKEN CHECK
     // =========================
     const tokenEmail = await redis.get(`verify_token:${verify_token}`);
 
-    if(!tokenEmail || tokenEmail !== email){
+    if (!tokenEmail || tokenEmail !== email) {
       return res.status(403).json({
-        error:"Invalid verification"
+        error: "Invalid or expired verification"
       });
     }
 
+    // consume token
     await redis.del(`verify_token:${verify_token}`);
 
     // =========================
-    // LOGIN SESSION CHECK (REAL LOGIN)
-    // =========================
-    const serverSession = await redis.get(`login_session:${email}`);
-
-    if(!serverSession || serverSession !== login_session){
-      return res.status(403).json({
-        error:"Please re-sign in again before new request"
-      });
-    }
-
-    // consume session (1-time)
-    await redis.del(`login_session:${email}`);
-
-    // =========================
-    // ACTIVE CASE
+    // 🔥 ACTIVE CASE
     // =========================
     let caseId = await redis.get(`active_case:${email}`);
 
-    if(caseId){
+    if (caseId) {
+      await redis.del(`verify_pass:${email}`);
       return res.json({
-        status_url:
-        `${process.env.BASE_URL}/pages/user-data-deletion?code=${caseId}`
+        status_url: `${process.env.BASE_URL}/pages/user-data-deletion?code=${caseId}`
       });
     }
 
     // =========================
-    // COOLDOWN
+    // 🔥 CHECK VERIFY PASS (BYPASS 1 LẦN)
     // =========================
+    const verifyPass = await redis.get(`verify_pass:${email}`);
+
     const lastCaseId = await redis.get(`last_case:${email}`);
 
-    if(lastCaseId){
+    let allow = true;
+
+    if (lastCaseId) {
       const raw = await redis.get(`case:${lastCaseId}`);
       const lastCase = typeof raw === "string" ? JSON.parse(raw) : raw;
 
-      const createdAt = lastCase?.created_at || 0;
+      const caseCreated = lastCase?.created_at || 0;
 
-      if(Date.now() - createdAt < COOLDOWN_MS){
-        return res.status(429).json({
-          error:"You already requested recently"
-        });
+      if (verifyPass === "true") {
+        // ✅ bypass cooldown
+        allow = true;
+      } else {
+        // ❌ apply cooldown
+        if (Date.now() - caseCreated < 24 * 60 * 60 * 1000) {
+          allow = false;
+        }
       }
     }
 
+    if (!allow) {
+      return res.status(429).json({
+        error: "You already requested recently"
+      });
+    }
+
     // =========================
-    // CREATE CASE
+    // 🔥 CREATE CASE
     // =========================
     const now = Date.now();
     caseId = generateId();
 
-    await redis.set(`case:${caseId}`,{
+    await redis.set(`case:${caseId}`, {
       email,
       created_at: now,
-      status:"processing",
-      progress:0
+      status: "processing",
+      progress: 0
     });
 
-    await redis.set(`active_case:${email}`,caseId);
+    await redis.set(`active_case:${email}`, caseId);
 
-    await redis.set(`last_case:${email}`,caseId,{
+    await redis.set(`last_case:${email}`, caseId, {
       ex: 60 * 60 * 24 * 30
     });
 
+    // 🔥 consume verify_pass (QUAN TRỌNG)
+    await redis.del(`verify_pass:${email}`);
+
     return res.json({
-      status_url:
-      `${process.env.BASE_URL}/pages/user-data-deletion?code=${caseId}`
+      status_url: `${process.env.BASE_URL}/pages/user-data-deletion?code=${caseId}`
     });
 
-  }catch(err){
-    console.error(err);
-    return res.status(500).json({
-      error:"Server error"
-    });
+  } catch (err) {
+    console.error("SUBMIT ERROR:", err);
+    return res.status(500).json({ error: "Server error" });
   }
 }
