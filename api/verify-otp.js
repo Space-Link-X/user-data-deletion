@@ -41,9 +41,11 @@ export default async function handler(req, res) {
     });
 
     // 🔥 KEY MỚI (QUAN TRỌNG)
-    await redis.set(`verify_pass:${email}`, "true", {
-      ex: 120
-    });
+    await redis.set(
+  `verify_pass:${email}`,
+  String(Date.now()),
+  { ex: 300 }
+);
 
     return res.json({
       success: true,
