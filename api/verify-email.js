@@ -11,6 +11,19 @@ function generateSession() {
   return Math.random().toString(36).substring(2, 12);
 }
 
+function normalizeEmail(value) {
+  if (!value || typeof value !== "string") return "";
+  return value.trim().toLowerCase();
+}
+
+function extractEmail(body) {
+  return normalizeEmail(body?.email || body?.input || body?.user?.email);
+}
+
+function extractSession(body) {
+  return body?.login_session || body?.loginSession || body?.session || "";
+}
+
 async function checkRateLimit(key, max, windowSec) {
   const count = await redis.incr(key);
   if (count === 1) await redis.expire(key, windowSec);
@@ -19,37 +32,19 @@ async function checkRateLimit(key, max, windowSec) {
 
 export default async function handler(req, res) {
   if (enableCors(req, res)) return;
+  if (req.method !== "POST") {
+    return res.status(405).json({ error: "Method not allowed" });
+  }
 
   try {
     const body = parseBody(req, res);
     if (!body) return;
 
-    let { email, login_session } = body;
+    const email = extractEmail(body);
+    let loginSession = extractSession(body);
 
     if (!email || !login_session) {
       return res.status(400).json({ error: "Missing data" });
-    }
-
-    email = email.trim().toLowerCase();
-
-    // Backward compatible session flow:
-    // - if frontend sends login_session -> validate it
-    // - if not sent -> bootstrap a session for next steps
-    const existingSession = await redis.get(`login_session:${email}`);
-    if (login_session && existingSession && existingSession !== login_session) {
-      return res.status(403).json({ error: "Login required" });
-    }
-
-    if (!existingSession || !login_session) {
-      login_session = generateSession();
-      await redis.set(`login_session:${email}`, login_session, { ex: 900 });
-    } else {
-      login_session = existingSession;
-    }
-
-    const allowed = await checkRateLimit(`rate:otp_send:${email}`, OTP_RATE_MAX, OTP_RATE_WINDOW);
-    if (!allowed) {
-      return res.status(429).json({ error: "Too many OTP requests" });
     }
 
     const exists = await checkCustomer(email);
@@ -57,7 +52,26 @@ export default async function handler(req, res) {
       return res.status(404).json({ error: "Email not found" });
     }
 
+    const existingSession = await redis.get(`login_session:${email}`);
+
+    if (loginSession && existingSession && loginSession !== existingSession) {
+      return res.status(403).json({ error: "Session mismatch. Please sign in again." });
+    }
+
+    if (!existingSession) {
+      loginSession = generateSession();
+      await redis.set(`login_session:${email}`, loginSession, { ex: 900 });
+    } else {
+      loginSession = existingSession;
+    }
+
+    const allowed = await checkRateLimit(`rate:otp_send:${email}`, OTP_RATE_MAX, OTP_RATE_WINDOW);
+    if (!allowed) {
+      return res.status(429).json({ error: "Too many OTP requests" });
+    }
+
     await redis.del(`verified:${email}`);
+    await redis.del(`verify_pass:${email}`);
     await redis.del(`otp:${email}`);
 
     const otp = Math.floor(100000 + Math.random() * 900000);
@@ -65,7 +79,7 @@ export default async function handler(req, res) {
 
     await sendEmail(email, otp);
 
-    return res.json({ success: true, login_session: login_session });
+    return res.json({ success: true, login_session: loginSession });
   } catch (err) {
     console.error("VERIFY EMAIL ERROR:", err);
     return res.status(500).json({ error: "Server error" });

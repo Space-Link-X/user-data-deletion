@@ -443,3 +443,5 @@ A release is accepted only if:
 - Align frontend request payloads to always send `login_session` and `verify_token`, then retire legacy fallback flags.
 
 - Compatibility fix (2026-05-03): removed hard `login_session` requirement from OTP send/verify payload validation to prevent immediate `Missing data` on legacy frontend; backend now auto-bootstraps/returns `login_session` from `/api/verify-email` and validates session only when provided.
+- Logic normalization update (2026-05-03): request parsers now accept alias fields (`email|input|user.email`, `login_session|loginSession|session`, `verify_token|verifyToken`) to prevent payload-shape regressions and improve UX reliability without UI markup changes.
+- Security/UX balance update (2026-05-03): backend now enforces existence of server-side login session for OTP verify and submit, while OTP-send bootstraps session automatically for legacy frontend and returns it in API response.

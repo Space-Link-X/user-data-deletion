@@ -9,6 +9,19 @@ function generateToken() {
   return Math.random().toString(36).substring(2, 12);
 }
 
+function normalizeEmail(value) {
+  if (!value || typeof value !== "string") return "";
+  return value.trim().toLowerCase();
+}
+
+function extractEmail(body) {
+  return normalizeEmail(body?.email || body?.input || body?.user?.email);
+}
+
+function extractSession(body) {
+  return body?.login_session || body?.loginSession || body?.session || "";
+}
+
 async function checkRateLimit(key, max, windowSec) {
   const count = await redis.incr(key);
   if (count === 1) await redis.expire(key, windowSec);
@@ -17,19 +30,35 @@ async function checkRateLimit(key, max, windowSec) {
 
 export default async function handler(req, res) {
   if (enableCors(req, res)) return;
+  if (req.method !== "POST") {
+    return res.status(405).json({ error: "Method not allowed" });
+  }
 
   try {
     const body = parseBody(req, res);
     if (!body) return;
 
-    let { email, otp, login_session } = body;
+    const email = extractEmail(body);
+    const otp = String(body?.otp || body?.code || "").trim();
+    const loginSession = extractSession(body);
 
     if (!email || !otp || !login_session) {
       return res.status(400).json({ error: "Missing data" });
     }
 
-    email = email.trim().toLowerCase();
-    otp = String(otp).trim();
+    const session = await redis.get(`login_session:${email}`);
+    if (!session) {
+      return res.status(403).json({ error: "Login required" });
+    }
+
+    if (loginSession && loginSession !== session) {
+      return res.status(403).json({ error: "Session mismatch. Please sign in again." });
+    }
+
+    const allowed = await checkRateLimit(`rate:otp_verify:${email}`, VERIFY_RATE_MAX, VERIFY_RATE_WINDOW);
+    if (!allowed) {
+      return res.status(429).json({ error: "Too many verification attempts" });
+    }
 
     const session = await redis.get(`login_session:${email}`);
     if (login_session && session && session !== login_session) {
@@ -59,7 +88,7 @@ export default async function handler(req, res) {
     await redis.set(`verify_pass:${email}`, "true", { ex: 900 });
     await redis.set(`verified:${email}`, "true", { ex: 900 });
 
-    return res.json({ success: true, verify_token: token, login_session: session || login_session || null });
+    return res.json({ success: true, verify_token: token, login_session: session });
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: "Server error" });

@@ -9,6 +9,19 @@ function generateId() {
   return Math.random().toString(36).substring(2, 10);
 }
 
+function normalizeEmail(value) {
+  if (!value || typeof value !== "string") return "";
+  return value.trim().toLowerCase();
+}
+
+function extractEmail(body) {
+  return normalizeEmail(body?.email || body?.input || body?.user?.email);
+}
+
+function extractSession(body) {
+  return body?.login_session || body?.loginSession || body?.session || "";
+}
+
 async function checkRateLimit(key, max, windowSec) {
   const count = await redis.incr(key);
   if (count === 1) await redis.expire(key, windowSec);
@@ -17,22 +30,29 @@ async function checkRateLimit(key, max, windowSec) {
 
 export default async function handler(req, res) {
   if (enableCors(req, res)) return;
+  if (req.method !== "POST") {
+    return res.status(405).json({ error: "Method not allowed" });
+  }
 
   try {
     const body = parseBody(req, res);
     if (!body) return;
 
-    let { email, verify_token, login_session } = body;
+    const email = extractEmail(body);
+    const verifyToken = body?.verify_token || body?.verifyToken || "";
+    const loginSession = extractSession(body);
 
     if (!email) {
-      return res.status(400).json({ error: "Missing data" });
+      return res.status(400).json({ error: "Email required" });
     }
 
-    email = email.trim().toLowerCase();
-
     const session = await redis.get(`login_session:${email}`);
-    if (login_session && session && session !== login_session) {
+    if (!session) {
       return res.status(403).json({ error: "Login required" });
+    }
+
+    if (loginSession && session !== loginSession) {
+      return res.status(403).json({ error: "Session mismatch. Please sign in again." });
     }
 
     const allowedSubmit = await checkRateLimit(`rate:submit:${email}`, SUBMIT_RATE_MAX, SUBMIT_RATE_WINDOW);
@@ -47,12 +67,12 @@ export default async function handler(req, res) {
       (verifiedFlag && verifiedFlag !== "false")
     );
 
-    if (verify_token) {
-      const tokenEmail = await redis.get(`verify_token:${verify_token}`);
+    if (verifyToken) {
+      const tokenEmail = await redis.get(`verify_token:${verifyToken}`);
       if (!tokenEmail || tokenEmail !== email) {
         return res.status(403).json({ error: "Invalid or expired verification" });
       }
-      await redis.del(`verify_token:${verify_token}`);
+      await redis.del(`verify_token:${verifyToken}`);
     } else if (!hasLegacyVerification) {
       return res.status(403).json({ error: "Verification required" });
     }
@@ -62,6 +82,7 @@ export default async function handler(req, res) {
       await redis.del(`verify_pass:${email}`);
       await redis.del(`verified:${email}`);
       await redis.del(`login_session:${email}`);
+
       return res.json({
         status_url: `${process.env.BASE_URL}/pages/user-data-deletion?code=${caseId}`,
         force_logout: true,
