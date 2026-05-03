@@ -32,7 +32,7 @@ export default async function handler(req, res) {
     otp = String(otp).trim();
 
     const session = await redis.get(`login_session:${email}`);
-    if (!session || session !== login_session) {
+    if (login_session && session && session !== login_session) {
       return res.status(403).json({ error: "Login required" });
     }
 
@@ -59,7 +59,7 @@ export default async function handler(req, res) {
     await redis.set(`verify_pass:${email}`, "true", { ex: 900 });
     await redis.set(`verified:${email}`, "true", { ex: 900 });
 
-    return res.json({ success: true, verify_token: token });
+    return res.json({ success: true, verify_token: token, login_session: session || login_session || null });
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: "Server error" });

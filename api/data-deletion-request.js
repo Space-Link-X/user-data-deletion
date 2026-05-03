@@ -24,14 +24,14 @@ export default async function handler(req, res) {
 
     let { email, verify_token, login_session } = body;
 
-    if (!email || !login_session) {
+    if (!email) {
       return res.status(400).json({ error: "Missing data" });
     }
 
     email = email.trim().toLowerCase();
 
     const session = await redis.get(`login_session:${email}`);
-    if (!session || session !== login_session) {
+    if (login_session && session && session !== login_session) {
       return res.status(403).json({ error: "Login required" });
     }
 
@@ -99,7 +99,6 @@ export default async function handler(req, res) {
     await redis.set(`active_case:${email}`, caseId);
     await redis.set(`last_case:${email}`, caseId, { ex: 60 * 60 * 24 * 30 });
 
-    // consume verification + force re-login for future requests
     await redis.del(`verify_pass:${email}`);
     await redis.del(`verified:${email}`);
     await redis.del(`login_session:${email}`);
