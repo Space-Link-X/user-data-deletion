@@ -4,6 +4,15 @@ import { redis } from "../lib/redis";
 import { checkCustomer } from "../lib/shopify";
 import { sendEmail } from "../lib/email";
 
+const OTP_RATE_MAX = 3;
+const OTP_RATE_WINDOW = 300;
+
+async function checkRateLimit(key, max, windowSec) {
+  const count = await redis.incr(key);
+  if (count === 1) await redis.expire(key, windowSec);
+  return count <= max;
+}
+
 export default async function handler(req, res) {
   if (enableCors(req, res)) return;
 
@@ -11,38 +20,38 @@ export default async function handler(req, res) {
     const body = parseBody(req, res);
     if (!body) return;
 
-    let { email } = body;
+    let { email, login_session } = body;
 
-    if (!email) {
-      return res.status(400).json({ error: "Email required" });
+    if (!email || !login_session) {
+      return res.status(400).json({ error: "Missing data" });
     }
 
     email = email.trim().toLowerCase();
 
-    // ✅ CHỈ check tồn tại Shopify (KHÔNG block nữa)
-    const exists = await checkCustomer(email);
+    const session = await redis.get(`login_session:${email}`);
+    if (!session || session !== login_session) {
+      return res.status(403).json({ error: "Login required" });
+    }
 
+    const allowed = await checkRateLimit(`rate:otp_send:${email}`, OTP_RATE_MAX, OTP_RATE_WINDOW);
+    if (!allowed) {
+      return res.status(429).json({ error: "Too many OTP requests" });
+    }
+
+    const exists = await checkCustomer(email);
     if (!exists) {
       return res.status(404).json({ error: "Email not found" });
     }
 
-    // 🔥 RESET STATE CŨ
     await redis.del(`verified:${email}`);
     await redis.del(`otp:${email}`);
 
-    // 🔥 nếu đang có case active → vẫn cho OTP (cho phép resume)
-    // KHÔNG block nữa
-
-    // tạo OTP
     const otp = Math.floor(100000 + Math.random() * 900000);
-
-    // TTL 5 phút
     await redis.set(`otp:${email}`, String(otp), { ex: 300 });
 
     await sendEmail(email, otp);
 
     return res.json({ success: true });
-
   } catch (err) {
     console.error("VERIFY EMAIL ERROR:", err);
     return res.status(500).json({ error: "Server error" });
