@@ -77,7 +77,12 @@ export default async function handler(req, res) {
     const otp = Math.floor(100000 + Math.random() * 900000);
     await redis.set(`otp:${email}`, String(otp), { ex: 300 });
 
-    await sendEmail(email, otp);
+    try {
+      await sendEmail(email, otp);
+    } catch (mailErr) {
+      console.error("SEND OTP ERROR:", mailErr);
+      return res.status(502).json({ error: "Unable to send verification code" });
+    }
 
     return res.json({ success: true, login_session: loginSession });
   } catch (err) {

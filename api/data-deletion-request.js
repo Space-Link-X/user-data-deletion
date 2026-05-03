@@ -47,25 +47,21 @@ export default async function handler(req, res) {
     }
 
     const session = await redis.get(`login_session:${email}`);
-    if (!session) {
-      return res.status(403).json({ error: "Login required" });
-    }
 
+    // Strict when session token is provided by client
     if (loginSession && session !== loginSession) {
       return res.status(403).json({ error: "Session mismatch. Please sign in again." });
+    }
+
+    // If storefront session is missing, still allow one verified submit for legacy compatibility
+    if (!session && !hasLegacyVerification && !verifyToken) {
+      return res.status(403).json({ error: "Login required" });
     }
 
     const allowedSubmit = await checkRateLimit(`rate:submit:${email}`, SUBMIT_RATE_MAX, SUBMIT_RATE_WINDOW);
     if (!allowedSubmit) {
       return res.status(429).json({ error: "Too many requests" });
     }
-
-    const verifyPass = await redis.get(`verify_pass:${email}`);
-    const verifiedFlag = await redis.get(`verified:${email}`);
-    const hasLegacyVerification = Boolean(
-      (verifyPass && verifyPass !== "false") ||
-      (verifiedFlag && verifiedFlag !== "false")
-    );
 
     if (verifyToken) {
       const tokenEmail = await redis.get(`verify_token:${verifyToken}`);
