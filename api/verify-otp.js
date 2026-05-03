@@ -42,7 +42,12 @@ export default async function handler(req, res) {
 
     // 🔥 KEY MỚI (QUAN TRỌNG)
     await redis.set(`verify_pass:${email}`, "true", {
-      ex: 120
+      ex: 900
+    });
+
+    // Compatibility flag for legacy/slow frontend submit flows
+    await redis.set(`verified:${email}`, "true", {
+      ex: 900
     });
 
     return res.json({

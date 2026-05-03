@@ -15,25 +15,41 @@ export default async function handler(req, res) {
 
     let { email, verify_token } = body;
 
-    if (!email || !verify_token) {
+    if (!email) {
       return res.status(400).json({ error: "Missing data" });
     }
 
     email = email.trim().toLowerCase();
 
     // =========================
-    // 🔥 TOKEN CHECK
+    // 🔥 VERIFICATION CHECK
     // =========================
-    const tokenEmail = await redis.get(`verify_token:${verify_token}`);
+    // Support both old/new frontend flows:
+    // - New flow sends verify_token
+    // - Legacy flow relies on verify_pass set by /api/verify-otp
+    const verifyPass = await redis.get(`verify_pass:${email}`);
+    const verifiedFlag = await redis.get(`verified:${email}`);
+    const hasLegacyVerification = Boolean(
+      (verifyPass && verifyPass !== "false") ||
+      (verifiedFlag && verifiedFlag !== "false")
+    );
 
-    if (!tokenEmail || tokenEmail !== email) {
+    if (verify_token) {
+      const tokenEmail = await redis.get(`verify_token:${verify_token}`);
+
+      if (!tokenEmail || tokenEmail !== email) {
+        return res.status(403).json({
+          error: "Invalid or expired verification"
+        });
+      }
+
+      // consume token after successful validation
+      await redis.del(`verify_token:${verify_token}`);
+    } else if (!hasLegacyVerification) {
       return res.status(403).json({
-        error: "Invalid or expired verification"
+        error: "Verification required"
       });
     }
-
-    // consume token
-    await redis.del(`verify_token:${verify_token}`);
 
     // =========================
     // 🔥 ACTIVE CASE
@@ -42,16 +58,15 @@ export default async function handler(req, res) {
 
     if (caseId) {
       await redis.del(`verify_pass:${email}`);
+      await redis.del(`verified:${email}`);
       return res.json({
         status_url: `${process.env.BASE_URL}/pages/user-data-deletion?code=${caseId}`
       });
     }
 
     // =========================
-    // 🔥 CHECK VERIFY PASS (BYPASS 1 LẦN)
+    // 🔥 COOLDOWN CHECK
     // =========================
-    const verifyPass = await redis.get(`verify_pass:${email}`);
-
     const lastCaseId = await redis.get(`last_case:${email}`);
 
     let allow = true;
@@ -62,7 +77,7 @@ export default async function handler(req, res) {
 
       const caseCreated = lastCase?.created_at || 0;
 
-      if (verifyPass === "true") {
+      if (hasLegacyVerification) {
         // ✅ bypass cooldown
         allow = true;
       } else {
@@ -100,6 +115,7 @@ export default async function handler(req, res) {
 
     // 🔥 consume verify_pass (QUAN TRỌNG)
     await redis.del(`verify_pass:${email}`);
+    await redis.del(`verified:${email}`);
 
     return res.json({
       status_url: `${process.env.BASE_URL}/pages/user-data-deletion?code=${caseId}`
