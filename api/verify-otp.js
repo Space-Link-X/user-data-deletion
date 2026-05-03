@@ -42,7 +42,7 @@ export default async function handler(req, res) {
     const otp = String(body?.otp || body?.code || "").trim();
     const loginSession = extractSession(body);
 
-    if (!email || !otp) {
+    if (!email || !otp || !login_session) {
       return res.status(400).json({ error: "Missing data" });
     }
 
