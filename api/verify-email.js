@@ -47,7 +47,14 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: "Missing data" });
     }
 
-    const exists = await checkCustomer(email);
+    let exists = false;
+    try {
+      exists = await checkCustomer(email);
+    } catch (shopifyErr) {
+      console.error("SHOPIFY CHECK ERROR:", shopifyErr);
+      return res.status(503).json({ error: "Verification service temporarily unavailable" });
+    }
+
     if (!exists) {
       return res.status(404).json({ error: "Email not found" });
     }

@@ -48,6 +48,13 @@ export default async function handler(req, res) {
 
     const session = await redis.get(`login_session:${email}`);
 
+    const verifyPass = await redis.get(`verify_pass:${email}`);
+    const verifiedFlag = await redis.get(`verified:${email}`);
+    const hasLegacyVerification = Boolean(
+      (verifyPass && verifyPass !== "false") ||
+      (verifiedFlag && verifiedFlag !== "false")
+    );
+
     // Strict when session token is provided by client
     if (loginSession && session !== loginSession) {
       return res.status(403).json({ error: "Session mismatch. Please sign in again." });
