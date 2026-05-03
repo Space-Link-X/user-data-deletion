@@ -43,8 +43,8 @@ export default async function handler(req, res) {
     const email = extractEmail(body) || normalizeEmail(req.query?.email);
     let loginSession = extractSession(body);
 
-    if (!email) {
-      return res.status(400).json({ error: "Email required" });
+    if (!email || !login_session) {
+      return res.status(400).json({ error: "Missing data" });
     }
 
     let exists = false;
