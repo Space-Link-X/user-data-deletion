@@ -28,6 +28,11 @@ export default async function handler(req, res) {
     // - New flow sends verify_token
     // - Legacy flow relies on verify_pass set by /api/verify-otp
     const verifyPass = await redis.get(`verify_pass:${email}`);
+    const verifiedFlag = await redis.get(`verified:${email}`);
+    const hasLegacyVerification = Boolean(
+      (verifyPass && verifyPass !== "false") ||
+      (verifiedFlag && verifiedFlag !== "false")
+    );
 
     if (verify_token) {
       const tokenEmail = await redis.get(`verify_token:${verify_token}`);
@@ -40,7 +45,7 @@ export default async function handler(req, res) {
 
       // consume token after successful validation
       await redis.del(`verify_token:${verify_token}`);
-    } else if (verifyPass !== "true") {
+    } else if (!hasLegacyVerification) {
       return res.status(403).json({
         error: "Verification required"
       });
@@ -53,6 +58,7 @@ export default async function handler(req, res) {
 
     if (caseId) {
       await redis.del(`verify_pass:${email}`);
+      await redis.del(`verified:${email}`);
       return res.json({
         status_url: `${process.env.BASE_URL}/pages/user-data-deletion?code=${caseId}`
       });
@@ -71,7 +77,7 @@ export default async function handler(req, res) {
 
       const caseCreated = lastCase?.created_at || 0;
 
-      if (verifyPass === "true") {
+      if (hasLegacyVerification) {
         // ✅ bypass cooldown
         allow = true;
       } else {
@@ -109,6 +115,7 @@ export default async function handler(req, res) {
 
     // 🔥 consume verify_pass (QUAN TRỌNG)
     await redis.del(`verify_pass:${email}`);
+    await redis.del(`verified:${email}`);
 
     return res.json({
       status_url: `${process.env.BASE_URL}/pages/user-data-deletion?code=${caseId}`

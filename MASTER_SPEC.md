@@ -414,3 +414,5 @@ A release is accepted only if:
 - Revision type: **Initial full normalization + production hardening blueprint**.
 - Applies to: Google / Email / Guest flows in `user-data-deletion` repo only.
 - Hotfix note: `POST /api/data-deletion-request` must gracefully accept legacy frontend submit path (email-only after OTP verify via `verify_pass`) to avoid `Missing data` errors while frontend rollout catches up.
+
+- Runtime compatibility update (2026-05-03): OTP verification grace for submit is 15 minutes via `verify_pass`/`verified` flags to prevent false `Verification required` during production latency or delayed submit actions.
