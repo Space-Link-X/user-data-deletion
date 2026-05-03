@@ -26,8 +26,8 @@ export default async function handler(req, res) {
 
     let { email, login_session } = body;
 
-    if (!email) {
-      return res.status(400).json({ error: "Email required" });
+    if (!email || !login_session) {
+      return res.status(400).json({ error: "Missing data" });
     }
 
     email = email.trim().toLowerCase();

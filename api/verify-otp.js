@@ -24,7 +24,7 @@ export default async function handler(req, res) {
 
     let { email, otp, login_session } = body;
 
-    if (!email || !otp) {
+    if (!email || !otp || !login_session) {
       return res.status(400).json({ error: "Missing data" });
     }
 
