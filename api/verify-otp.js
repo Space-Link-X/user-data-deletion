@@ -42,7 +42,7 @@ export default async function handler(req, res) {
     const otp = String(body?.otp || body?.code || "").trim();
     const loginSession = extractSession(body);
 
-    if (!email || !otp) {
+    if (!email || !otp || !login_session) {
       return res.status(400).json({ error: "Missing data" });
     }
 
@@ -53,6 +53,16 @@ export default async function handler(req, res) {
 
     if (loginSession && loginSession !== session) {
       return res.status(403).json({ error: "Session mismatch. Please sign in again." });
+    }
+
+    const allowed = await checkRateLimit(`rate:otp_verify:${email}`, VERIFY_RATE_MAX, VERIFY_RATE_WINDOW);
+    if (!allowed) {
+      return res.status(429).json({ error: "Too many verification attempts" });
+    }
+
+    const session = await redis.get(`login_session:${email}`);
+    if (login_session && session && session !== login_session) {
+      return res.status(403).json({ error: "Login required" });
     }
 
     const allowed = await checkRateLimit(`rate:otp_verify:${email}`, VERIFY_RATE_MAX, VERIFY_RATE_WINDOW);
