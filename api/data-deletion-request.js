@@ -15,25 +15,36 @@ export default async function handler(req, res) {
 
     let { email, verify_token } = body;
 
-    if (!email || !verify_token) {
+    if (!email) {
       return res.status(400).json({ error: "Missing data" });
     }
 
     email = email.trim().toLowerCase();
 
     // =========================
-    // 🔥 TOKEN CHECK
+    // 🔥 VERIFICATION CHECK
     // =========================
-    const tokenEmail = await redis.get(`verify_token:${verify_token}`);
+    // Support both old/new frontend flows:
+    // - New flow sends verify_token
+    // - Legacy flow relies on verify_pass set by /api/verify-otp
+    const verifyPass = await redis.get(`verify_pass:${email}`);
 
-    if (!tokenEmail || tokenEmail !== email) {
+    if (verify_token) {
+      const tokenEmail = await redis.get(`verify_token:${verify_token}`);
+
+      if (!tokenEmail || tokenEmail !== email) {
+        return res.status(403).json({
+          error: "Invalid or expired verification"
+        });
+      }
+
+      // consume token after successful validation
+      await redis.del(`verify_token:${verify_token}`);
+    } else if (verifyPass !== "true") {
       return res.status(403).json({
-        error: "Invalid or expired verification"
+        error: "Verification required"
       });
     }
-
-    // consume token
-    await redis.del(`verify_token:${verify_token}`);
 
     // =========================
     // 🔥 ACTIVE CASE
@@ -48,10 +59,8 @@ export default async function handler(req, res) {
     }
 
     // =========================
-    // 🔥 CHECK VERIFY PASS (BYPASS 1 LẦN)
+    // 🔥 COOLDOWN CHECK
     // =========================
-    const verifyPass = await redis.get(`verify_pass:${email}`);
-
     const lastCaseId = await redis.get(`last_case:${email}`);
 
     let allow = true;
