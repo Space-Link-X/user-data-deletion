@@ -416,3 +416,28 @@ A release is accepted only if:
 - Hotfix note: `POST /api/data-deletion-request` must gracefully accept legacy frontend submit path (email-only after OTP verify via `verify_pass`) to avoid `Missing data` errors while frontend rollout catches up.
 
 - Runtime compatibility update (2026-05-03): OTP verification grace for submit is 15 minutes via `verify_pass`/`verified` flags to prevent false `Verification required` during production latency or delayed submit actions.
+
+## 12) Implementation Progress Update (2026-05-03)
+
+### Completed in code
+- Added force-logout response contract in `POST /api/data-deletion-request`:
+  - `force_logout: true`
+  - `logout_url: "/account/logout?reason=data_deletion_request"`
+- Enforced re-login gate for deletion flow steps by requiring `login_session` in:
+  - `POST /api/verify-email`
+  - `POST /api/verify-otp`
+  - `POST /api/data-deletion-request`
+- Added submit-time session invalidation after request creation (or active-case return), forcing a new login session for future submissions.
+- Added per-email rate limit guards:
+  - OTP send rate limit
+  - OTP verify rate limit
+  - Deletion submit rate limit
+- Kept backward compatibility for verification (`verify_token` or legacy `verify_pass`/`verified`) to avoid rollout breakage.
+
+### Remaining for full production-grade completion
+- Replace weak token/session generation (`Math.random`) with cryptographically strong generator.
+- Bind login session to real storefront auth proof (signed token/JWT/HMAC), not only email-key Redis lookup.
+- Add global + IP-based rate limits and bot defenses (captcha/risk scoring) in addition to per-email limits.
+- Implement structured audit events for every state transition and security decision.
+- Migrate canonical compliance records from Redis-only to persistent DB (PostgreSQL) with immutable event log.
+- Align frontend request payloads to always send `login_session` and `verify_token`, then retire legacy fallback flags.
