@@ -413,3 +413,4 @@ A release is accepted only if:
 - Spec revision date (UTC): **2026-05-03**.
 - Revision type: **Initial full normalization + production hardening blueprint**.
 - Applies to: Google / Email / Guest flows in `user-data-deletion` repo only.
+- Hotfix note: `POST /api/data-deletion-request` must gracefully accept legacy frontend submit path (email-only after OTP verify via `verify_pass`) to avoid `Missing data` errors while frontend rollout catches up.
