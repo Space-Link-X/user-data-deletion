@@ -40,7 +40,7 @@ export default async function handler(req, res) {
     const body = parseBody(req, res);
     if (!body) return;
 
-    const email = extractEmail(body);
+    const email = extractEmail(body) || normalizeEmail(req.query?.email);
     let loginSession = extractSession(body);
 
     if (!email || !login_session) {
