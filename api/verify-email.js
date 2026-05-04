@@ -44,12 +44,8 @@ export default async function handler(req, res) {
     let loginSession = extractSession(body);
 
     if (!email) {
-  return res.status(400).json({ error: "Email required" });
-}
-
-if (!loginSession) {
-  return res.status(401).json({ error: "Please login first" });
-}
+      return res.status(400).json({ error: "Email required" });
+    }
 
     let exists = false;
     try {
