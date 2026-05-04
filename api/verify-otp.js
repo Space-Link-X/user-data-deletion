@@ -1,6 +1,24 @@
 import { enableCors } from "../lib/cors";
 import { parseBody } from "../lib/body";
 import { redis } from "../lib/redis";
-const VERIFY_RATE_MAX=5; const VERIFY_RATE_WINDOW=300;
-function generateToken(){return Math.random().toString(36).substring(2,12);} function normalizeEmail(v){return !v||typeof v!=="string"?"":v.trim().toLowerCase();} function extractEmail(b){return normalizeEmail(b?.email||b?.input||b?.user?.email);} function extractSession(b){return b?.login_session||b?.loginSession||b?.session||"";} async function checkRateLimit(k,m,w){const c=await redis.incr(k); if(c===1) await redis.expire(k,w); return c<=m;}
-export default async function handler(req,res){ if(enableCors(req,res)) return; if(req.method!=="POST") return res.status(405).json({error:"Method not allowed"}); try{ const body=parseBody(req,res); if(!body) return; const email=extractEmail(body)||normalizeEmail(req.query?.email); const otp=String(body?.otp||body?.code||"").trim(); const loginSession=extractSession(body); if(!email) return res.status(400).json({error:"Email required"}); if(!otp) return res.status(400).json({error:"OTP required"}); const cooldown=await redis.get(`cooldown:${email}`); if(cooldown) return res.status(403).json({error:"Session expired. Please sign in again."}); const session=await redis.get(`login_session:${email}`); if(!session) return res.status(403).json({error:"Login required"}); if(loginSession&&loginSession!==session) return res.status(403).json({error:"Session mismatch. Please sign in again."}); const allowed=await checkRateLimit(`rate:otp_verify:${email}`,VERIFY_RATE_MAX,VERIFY_RATE_WINDOW); if(!allowed) return res.status(429).json({error:"Too many verification attempts"}); const storedOtp=await redis.get(`otp:${email}`); if(!storedOtp) return res.status(400).json({error:"OTP expired"}); if(String(storedOtp)!==otp) return res.status(400).json({error:"Invalid OTP"}); await redis.del(`otp:${email}`); const token=generateToken(); await redis.set(`verify_token:${token}`,email,{ex:300}); await redis.set(`verify_pass:${email}`,"true",{ex:900}); await redis.set(`verified:${email}`,"true",{ex:900}); return res.json({success:true,verify_token:token,login_session:session}); }catch(err){console.error(err); return res.status(500).json({error:"Server error"});}}
+
+export default async function handler(req,res){
+ if(enableCors(req,res)) return;
+ if(req.method!=="POST") return res.status(405).json({error:"Method not allowed"});
+ try{
+  const body=parseBody(req,res); if(!body) return;
+  const email=(body?.email||"").trim().toLowerCase();
+  const otp=String(body?.otp||"").trim();
+  const loginSession=body?.login_session||"";
+  if(!email||!otp||!loginSession) return res.status(400).json({error:"Missing fields"});
+  const session=await redis.get(`login_session:${email}`);
+  if(!session||session!==loginSession) return res.status(403).json({error:"Login required"});
+  const stored=await redis.get(`otp:${email}`);
+  if(!stored) return res.status(400).json({error:"OTP expired"});
+  if(String(stored)!==otp) return res.status(400).json({error:"Invalid OTP"});
+  await redis.del(`otp:${email}`);
+  const token=Math.random().toString(36).substring(2,12);
+  await redis.set(`verify_token:${token}`,email,{ex:600});
+  return res.json({success:true,verify_token:token,login_session:session});
+ }catch(e){return res.status(500).json({error:"Server error"});}
+}
