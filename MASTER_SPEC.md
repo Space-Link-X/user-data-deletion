@@ -4,23 +4,36 @@
 
 System flow operational:
 
-* Shopify login detection workaround stable
 * OTP cooldown realtime stable
 * Submit rate limit 3 requests / 15 min stable
 * Progress tracking stable
 * Logout redirect stable
+* Backend APIs operational
 
-### Known Minor Risks
+### Root Cause Found
 
-1. Shopify /account heuristic login detection
-2. OTP brute force protection not yet hardened
-3. verify_token single-use enforcement should be audited
-4. resolve-case enumeration hardening recommended
-5. audit logs optional next phase
+Shopify Liquid `{% if customer %}` login detection inconsistent due to render timing/cache/account-domain sync.
 
-### Recommended Next Phase (Security Hardening)
+### New Final Auth Architecture
 
-PHASE SECURITY-A:
+PHASE AUTH-PROXY:
+
+* Added `api/customer-status.js`
+* Shopify App Proxy slug `/apps/privacy/customer-status`
+* Frontend should call realtime endpoint instead of Liquid customer object
+* Eliminates login race condition / delayed hydration
+
+### Next Required Shopify Frontend Update
+
+Replace old auth bootstrap in `sections/page-user-data-deletion.liquid`
+
+Use:
+
+`fetch('/apps/privacy/customer-status')`
+
+Then pass email/customer_id into `/api/customer-me`
+
+### Security Roadmap
 
 * OTP fail counter lockout
 * verify_token consume-once
@@ -30,4 +43,4 @@ PHASE SECURITY-A:
 
 ### UI Status
 
-Current UI approved. No layout changes required.
+Current UI approved. No layout/CSS changes required.
