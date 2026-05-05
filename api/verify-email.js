@@ -1,4 +1,3 @@
-```javascript id="2g1k7m"
 import { enableCors } from "../lib/cors";
 import { parseBody } from "../lib/body";
 import { redis } from "../lib/redis";
