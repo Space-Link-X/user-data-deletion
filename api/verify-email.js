@@ -12,72 +12,49 @@ export default async function handler(req,res){
     const email=(body.email || "").toLowerCase().trim();
     const session=body.login_session || "";
 
-    if(!email){
-      return res.status(400).json({
-        error:"Email required"
-      });
+    if(!email || !session){
+      return res.status(400).json({ error:"Invalid request" });
     }
 
-    // login session check
-    const live=await redis.get(`login_session:${email}`);
+    // 🔐 resolve session owner
+    const owner = await redis.get(`session_owner:${session}`);
 
-    if(!live || live!==session){
-      return res.status(403).json({
-        error:"Login required"
-      });
+    if(!owner){
+      return res.status(403).json({ error:"Login required" });
     }
 
-    // ====================================
-    // FIX BUG:
-    // stale cooldown key from old format /
-    // wrong ttl / persistent bad key
-    // ====================================
+    const [customerId, ownerEmail] = String(owner).split("|");
 
-    const ttlRaw = await redis.ttl(`cooldown:${email}`);
-    const ttl = Number(ttlRaw || 0);
-
-    // invalid ttl values:
-    // -1 = exists no expiry
-    // -2 = not exists
-    // huge / corrupted ttl
-    if(ttl === -1 || ttl > 120){
-      await redis.del(`cooldown:${email}`);
+    if(ownerEmail !== email){
+      return res.status(403).json({ error:"Invalid user" });
     }
 
-    const ttl2Raw = await redis.ttl(`cooldown:${email}`);
-    const ttl2 = Number(ttl2Raw || 0);
+    // cooldown theo customer_id
+    const ttl = Number(await redis.ttl(`cooldown:${customerId}`) || 0);
 
-    if(ttl2 > 0){
+    if(ttl > 0){
       return res.status(429).json({
-        error:`Please wait ${ttl2}s before requesting another code.`,
-        cooldown_seconds: ttl2
+        error:`Please wait ${ttl}s before requesting another code.`,
+        cooldown_seconds: ttl
       });
     }
 
-    // generate OTP
     const otp = String(
       Math.floor(100000 + Math.random()*900000)
     );
 
-    await redis.set(`otp:${email}`, otp, { ex:300 });
+    await redis.set(`otp:${customerId}`, otp, { ex:300 });
 
-    // always hard reset cooldown = 60s
-    await redis.del(`cooldown:${email}`);
-    await redis.set(`cooldown:${email}`, "1", { ex:60 });
+    await redis.set(`cooldown:${customerId}`, "1", { ex:60 });
 
     await sendEmail(email, otp);
 
     return res.json({
       success:true,
-      message:"Verification code sent",
       cooldown_seconds:60
     });
 
   }catch(e){
-
-    return res.status(500).json({
-      error:"Internal server error"
-    });
-
+    return res.status(500).json({ error:"Internal server error" });
   }
 }
