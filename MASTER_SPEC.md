@@ -1,44 +1,33 @@
-# FULL FILE 3 — `MASTER_SPEC.md`
+## UPDATE 2026-05-05
 
-```md
-# MASTER_SPEC.md
+### Current Stable State
 
-Updated 2026-05-05
+System flow operational:
 
-## Current Status
+* Shopify login detection workaround stable
+* OTP cooldown realtime stable
+* Submit rate limit 3 requests / 15 min stable
+* Progress tracking stable
+* Logout redirect stable
 
-### Completed
-- OTP resend cooldown: 60 seconds
-- Submit throttle: max 3 requests / 15 minutes
-- Duplicate submit lock
-- Force logout after successful request
-- Shopify UI layout preserved
-- Phase 2 frontend UX improvements completed
-- Status text for Send / Verify / Submit actions
-- Busy state button protection
-- Frontend resend countdown
-- Better retry / network handling
+### Known Minor Risks
 
-### Stable Flow
-1. Shopify customer login required
-2. customer-me issues login_session
-3. verify-email sends OTP
-4. verify-otp issues verify_token
-5. data-deletion-request creates case
-6. force logout
-7. redirect to status tracker
+1. Shopify /account heuristic login detection
+2. OTP brute force protection not yet hardened
+3. verify_token single-use enforcement should be audited
+4. resolve-case enumeration hardening recommended
+5. audit logs optional next phase
 
-### Constraints
-- Do not break current UI card layout
-- Do not remove logout redirect flow
-- Do not expose internal tokens
-- Keep Shopify copy-paste compatibility
+### Recommended Next Phase (Security Hardening)
 
-### Recommended Next Phase
-- Replace Math.random token generation with crypto secure random
-- Add IP rate limit
-- Add audit logs
-- Replace Redis-only state with PostgreSQL
-- Real worker queue progress states
-- Admin review dashboard
-```
+PHASE SECURITY-A:
+
+* OTP fail counter lockout
+* verify_token consume-once
+* generic resolve-case response
+* optional IP rate limiting
+* audit log metadata
+
+### UI Status
+
+Current UI approved. No layout changes required.
