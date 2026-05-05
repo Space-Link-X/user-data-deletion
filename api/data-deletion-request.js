@@ -55,7 +55,7 @@ export default async function handler(req,res){
     // 🔥 CRITICAL FIX (REDIRECT)
     // =========================
 
-    const statusUrl = `/pages/user-data-deletion-status?code=${id}`;
+    const statusUrl = `/pages/user-data-deletion?code=${id}`;
 
     const logoutUrl = `/account/logout?return_url=${encodeURIComponent(statusUrl)}`;
 
