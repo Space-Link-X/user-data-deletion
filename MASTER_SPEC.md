@@ -44,3 +44,14 @@ Then pass email/customer_id into `/api/customer-me`
 ### UI Status
 
 Current UI approved. No layout/CSS changes required.
+
+## Change: Fix race condition account auth detection on privacy page
+- Files changed:
+  - docs/shopify/page-user-data-deletion.liquid
+  - MASTER_SPEC.md
+- Reason:
+  - Trạng thái đăng nhập có thể chưa hoàn tất redirect account domain, làm probe cũ false-negative và kẹt ở trạng thái chưa đăng nhập.
+- Impact:
+  - Chuyển luồng check auth sang App Proxy `/apps/privacy/customer-status` để lấy realtime auth signal; giữ nguyên UI/UX, OTP flow, rate-limit và logout behavior.
+- Next step:
+  - Paste full file vào Shopify section `sections/page-user-data-deletion.liquid` và verify theo kịch bản đăng nhập nhanh.
