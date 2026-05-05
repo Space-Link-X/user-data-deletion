@@ -7,10 +7,10 @@ export default async function handler(req,res){
   if(enableCors(req,res)) return;
 
   try{
-    const body = parseBody(req,res);
+    const body=parseBody(req,res);
 
-    const email = (body.email || "").toLowerCase().trim();
-    const session = body.login_session || "";
+    const email=(body.email || "").toLowerCase().trim();
+    const session=body.login_session || "";
 
     if(!email){
       return res.status(400).json({
@@ -18,54 +18,50 @@ export default async function handler(req,res){
       });
     }
 
-    // login check
-    const live = await redis.get(`login_session:${email}`);
+    // login session check
+    const live=await redis.get(`login_session:${email}`);
 
-    if(!live || live !== session){
+    if(!live || live!==session){
       return res.status(403).json({
         error:"Login required"
       });
     }
 
-    // ==========================
-    // SAFE TTL FIX
-    // ==========================
-    let ttl = 0;
+    // ====================================
+    // FIX BUG:
+    // stale cooldown key from old format /
+    // wrong ttl / persistent bad key
+    // ====================================
 
-    try{
-      const raw = await redis.ttl(`cooldown:${email}`);
-      ttl = Number(raw);
+    const ttlRaw = await redis.ttl(`cooldown:${email}`);
+    const ttl = Number(ttlRaw || 0);
 
-      // corrupted / no-expire / huge ttl
-      if(ttl === -1 || ttl > 120){
-        await redis.del(`cooldown:${email}`);
-        ttl = 0;
-      }
-
-      if(ttl < 0){
-        ttl = 0;
-      }
-
-    }catch(e){
-      // ttl unsupported / transient issue
-      ttl = 0;
+    // invalid ttl values:
+    // -1 = exists no expiry
+    // -2 = not exists
+    // huge / corrupted ttl
+    if(ttl === -1 || ttl > 120){
+      await redis.del(`cooldown:${email}`);
     }
 
-    if(ttl > 0){
+    const ttl2Raw = await redis.ttl(`cooldown:${email}`);
+    const ttl2 = Number(ttl2Raw || 0);
+
+    if(ttl2 > 0){
       return res.status(429).json({
-        error:`Please wait ${ttl}s before requesting another code.`,
-        cooldown_seconds: ttl
+        error:`Please wait ${ttl2}s before requesting another code.`,
+        cooldown_seconds: ttl2
       });
     }
 
-    // create otp
+    // generate OTP
     const otp = String(
       Math.floor(100000 + Math.random()*900000)
     );
 
     await redis.set(`otp:${email}`, otp, { ex:300 });
 
-    // reset cooldown
+    // always hard reset cooldown = 60s
     await redis.del(`cooldown:${email}`);
     await redis.set(`cooldown:${email}`, "1", { ex:60 });
 
