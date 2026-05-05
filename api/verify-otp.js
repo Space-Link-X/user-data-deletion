@@ -5,45 +5,31 @@ import { redis } from "../lib/redis";
 const gen = () => Math.random().toString(36).slice(2,12);
 
 export default async function handler(req,res){
-  if(enableCors(req,res)) return;
+if(enableCors(req,res)) return;
 
-  const body=parseBody(req,res);
+const body=parseBody(req,res);
+const email=(body.email||"").toLowerCase().trim();
+const otp=String(body.otp||""); // FORCE STRING
+const session=body.login_session||"";
 
-  const email=(body.email||"").toLowerCase().trim();
-  const otp=String(body.otp||"");
-  const session=body.login_session||"";
+const live=await redis.get(`login_session:${email}`);
+if(!live || live!==session){
+return res.status(403).json({error:"Login required"});
+}
 
-  if(!email || !session){
-    return res.status(400).json({error:"Invalid request"});
-  }
+const saved=await redis.get(`otp:${email}`);
 
-  const owner = await redis.get(`session_owner:${session}`);
+if(!saved || String(saved)!==otp){
+return res.status(400).json({error:"Invalid code"});
+}
 
-  if(!owner){
-    return res.status(403).json({error:"Login required"});
-  }
+await redis.del(`otp:${email}`);
 
-  const [customerId, ownerEmail] = String(owner).split("|");
+const token=gen();
+await redis.set(`verify_token:${token}`,email,{ex:600});
 
-  if(ownerEmail !== email){
-    return res.status(403).json({error:"Invalid user"});
-  }
-
-  const saved=await redis.get(`otp:${customerId}`);
-
-  if(!saved || String(saved)!==otp){
-    return res.status(400).json({error:"Invalid code"});
-  }
-
-  await redis.del(`otp:${customerId}`);
-
-  const token=gen();
-
-  // 🔐 bind token -> customer_id
-  await redis.set(`verify_token:${token}`,customerId,{ex:600});
-
-  return res.json({
-    success:true,
-    verify_token:token
-  });
+return res.json({
+success:true,
+verify_token:token
+});
 }
