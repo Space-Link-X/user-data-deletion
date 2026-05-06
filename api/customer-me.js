@@ -23,9 +23,8 @@ export default async function handler(req,res){
     return res.json({logged_in:false});
   }
 
-  // fallback mode
   if(!email){
-    email="session-user";
+    return res.json({logged_in:false});
   }
 
   if(!customerId){

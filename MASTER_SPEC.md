@@ -79,3 +79,26 @@ Current UI approved. No layout/CSS changes required.
   - Adds a backend-validated cached session fallback without changing UI/layout, OTP cooldown, rate-limit, submit, or force logout behavior; App Proxy remains present for future activation.
 - Next step:
   - Deploy the backend endpoint, paste the full updated Shopify file, and verify reload/return-from-account scenarios in a browser that has already received a valid privacy login session once.
+
+## Change: Remove unsafe cached session auth and use Shopify storefront login handoff
+- Files changed:
+  - api/customer-session-status.js
+  - docs/shopify/page-user-data-deletion.liquid
+  - MASTER_SPEC.md
+- Reason:
+  - Browser-cached customer sessions can identify the wrong customer after account switching or manual logout, while App Proxy is currently inactive and cannot be the primary realtime auth source.
+- Impact:
+  - Removes cached-session auth restoration, keeps Liquid and future App Proxy detection, and uses Shopify's `/customer_authentication/login?return_to=` top-level handoff to complete login hydration without changing UI/layout, OTP, rate-limit, submit, or force logout behavior.
+- Next step:
+  - Deploy the removal of `api/customer-session-status.js`, paste the full updated Shopify file, then verify account switching, manual logout, and fast login-return scenarios.
+
+## Change: Require verified customer email before issuing privacy session
+- Files changed:
+  - api/customer-me.js
+  - MASTER_SPEC.md
+- Reason:
+  - A privacy login session must be tied to a concrete customer email; fallback identities such as `session-user` are unsafe for account switching and data deletion flows.
+- Impact:
+  - Backend refuses to issue a logged-in privacy session when Shopify/frontend auth does not provide an email, while preserving existing OTP, submit, rate-limit, and force logout behavior.
+- Next step:
+  - Deploy with the Shopify handoff update and confirm all signed-in states display only the currently authenticated customer's email.

@@ -96,7 +96,6 @@ button.primary{background:#111827;color:#fff;border:none;}
 <script>
 const BASE="https://api1.glimmoro.com";
 const SHOPIFY_STATUS_PATH="/apps/privacy/customer-status";
-const CUSTOMER_SESSION_STATUS_PATH=BASE+"/api/customer-session-status";
 
 let loginSession="";
 let verifyToken="";
@@ -155,6 +154,7 @@ function logoutLocal(){
   localStorage.removeItem("verify_token");
   localStorage.removeItem("customer_email");
   localStorage.removeItem("customer_id");
+  clearAuthHandoff();
 }
 
 /* ================= HELPERS ================= */
@@ -165,23 +165,6 @@ function wait(ms){
 
 function qs(){
   return new URL(location.href);
-}
-
-function getReloadCount(){
-  return parseInt(sessionStorage.getItem("privacy_auth_reload_count") || "0");
-}
-
-function markReloaded(){
-  const c = getReloadCount() + 1;
-  sessionStorage.setItem("privacy_auth_reload_count", String(c));
-}
-
-function canReload(){
-  return getReloadCount() < 3;
-}
-
-function clearReloaded(){
-  sessionStorage.removeItem("privacy_auth_reload_count");
 }
 
 /* ================= BACKEND SESSION ================= */
@@ -207,56 +190,13 @@ function applyLoggedIn(data){
   emailEl.value=data.email;
   emailEl.readOnly=true;
 
-  localStorage.setItem("login_session",loginSession);
-  localStorage.setItem("customer_email",data.email);
-  localStorage.setItem("customer_id",data.customer_id || "");
-
   card.style.opacity="1";
   setStatus("Signed in as "+data.email);
 
-  clearReloaded();
+  clearAuthHandoff();
 }
 
 /* ================= AUTH SIGNALS ================= */
-
-async function restoreCachedSession(){
-  const email=(localStorage.getItem("customer_email") || "").toLowerCase().trim();
-  const session=localStorage.getItem("login_session") || "";
-
-  if(!email || !session){
-    return false;
-  }
-
-  try{
-    const res=await fetch(CUSTOMER_SESSION_STATUS_PATH,{
-      method:"POST",
-      headers:{ "Content-Type":"application/json" },
-      body:JSON.stringify({
-        email,
-        login_session:session
-      })
-    });
-
-    if(!res.ok) return false;
-
-    const data=await res.json();
-
-    if(data.logged_in && data.email){
-      applyLoggedIn({
-        email:data.email,
-        customer_id:localStorage.getItem("customer_id") || "",
-        login_session:session
-      });
-      return true;
-    }
-
-    localStorage.removeItem("login_session");
-    localStorage.removeItem("customer_email");
-    localStorage.removeItem("customer_id");
-  }catch(e){}
-
-  return false;
-}
 
 
 async function detectByLiquid(){
@@ -303,18 +243,11 @@ async function detectByProxy(){
   return false;
 }
 
-/* ================= DIRECT SHOPIFY PROBE =================
-Kept as a non-breaking fallback for stores where App Proxy auth
-params are not hydrated yet or the proxy is not active.
-async function runAccessGateway(){
-  card.style.opacity="0.65";
-  setStatus("Checking account...");
-
-  if(await restoreCachedSession()) return;
-  if(await detectByLiquid()) return;
-
-  for(let i=1;i<=3;i++){
-    if(await restoreCachedSession()) return;
+/* ================= AUTH HANDOFF =================
+Shopify App Proxy is intentionally kept for future activation, but it is
+currently not active. When Liquid/App Proxy do not provide a customer,
+use Shopify's storefront login route as the authoritative top-level
+handoff instead of trusting cached browser sessions.
     if(await detectByLiquid()) return;
     if(await detectByProxy()) return;
 
@@ -322,10 +255,9 @@ async function runAccessGateway(){
     await wait(1000);
   }
 
-  if(await restoreCachedSession()) return;
   if(await detectByProxy()) return;
 
-  if(await detectByProbeThenReload()) return;
+  if(startAuthHandoff()) return;
 
   card.style.opacity="1";
   setStatus("Please sign in to your customer account.");
@@ -342,11 +274,8 @@ function startWatcher(){
   setInterval(async ()=>{
     if(authResolved) return;
 
-    if(await restoreCachedSession()) return;
     if(await detectByLiquid()) return;
     if(await detectByProxy()) return;
-
-    await detectByProbeThenReload();
   },4000);
 }
 
@@ -355,22 +284,17 @@ window.addEventListener("focus", async ()=>{
 
   setStatus("Checking account...");
 
-  if(await restoreCachedSession()) return;
   if(await detectByLiquid()) return;
   if(await detectByProxy()) return;
 
-  await detectByProbeThenReload();
 });
 
 document.addEventListener("visibilitychange", async ()=>{
   if(document.visibilityState==="visible" && !authResolved){
     setStatus("Checking account...");
 
-    if(await restoreCachedSession()) return;
     if(await detectByLiquid()) return;
     if(await detectByProxy()) return;
-
-    await detectByProbeThenReload();
   }
 });
 
