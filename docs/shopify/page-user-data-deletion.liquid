@@ -1,0 +1,643 @@
+{% if customer %}
+<script>
+window.customerEmail = {{ customer.email | json }};
+window.customerId = {{ customer.id | json }};
+window.customerLoggedIn = true;
+</script>
+{% else %}
+<script>
+window.customerEmail = "";
+window.customerId = "";
+window.customerLoggedIn = false;
+</script>
+{% endif %}
+
+<div id="glimmoro-ux">
+
+  <div class="wrap">
+
+    <div class="hero">
+      <div class="badge">Secure Privacy Portal</div>
+      <h1>Data Deletion Request</h1>
+      <p>Request permanent removal of your personal data. This process is secure and verified.</p>
+    </div>
+
+    <div class="card">
+
+      <div class="flow">
+        <div class="node active" id="n1"></div>
+        <div class="bar"></div>
+        <div class="node" id="n2"></div>
+        <div class="bar"></div>
+        <div class="node" id="n3"></div>
+      </div>
+
+      <div class="block">
+        <label>Email address</label>
+        <input id="email" placeholder="you@example.com">
+        <button id="btnSend" onclick="sendOTP()">Send verification code</button>
+      </div>
+
+      <div class="block">
+        <label>Verification code</label>
+        <input id="otp" placeholder="6-digit code">
+        <div class="row">
+          <button id="btnVerify" onclick="verifyOTP()">Verify</button>
+          <button id="btnSubmit" onclick="submitRequest()" class="primary">Submit</button>
+        </div>
+      </div>
+
+      <div id="status" class="status">Ready</div>
+
+    </div>
+
+    <div class="foot">
+      This request is processed in accordance with data protection policies.
+    </div>
+
+  </div>
+
+</div>
+
+<style>
+#glimmoro-ux{
+  font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto;
+  background:#f6f7f9;
+  min-height:100vh;
+  padding:60px 20px;
+  color:#111827;
+}
+.wrap{max-width:640px;margin:0 auto;}
+.hero{text-align:center;margin-bottom:28px;}
+.badge{display:inline-block;font-size:11px;padding:4px 10px;border-radius:999px;background:#111827;color:#fff;margin-bottom:10px;}
+.hero h1{font-size:30px;margin:0;}
+.hero p{font-size:14px;color:#6b7280;margin-top:8px;}
+.card{background:#fff;border:1px solid #e5e7eb;border-radius:16px;padding:28px;box-shadow:0 12px 30px rgba(0,0,0,.06);}
+.flow{display:flex !important;align-items:center !important;justify-content:center !important;margin-bottom:28px;}
+.flow .node{display:inline-block !important;width:12px !important;height:12px !important;min-width:12px !important;min-height:12px !important;border-radius:50%;background:#d1d5db !important;flex:0 0 auto !important;transition:all .3s ease;}
+.flow .node.active{background:#111827 !important;transform:scale(1.2);box-shadow:0 0 0 4px rgba(17,24,39,.1);}
+.flow .node.done{background:#111827 !important;}
+.flow .bar{display:inline-block !important;width:48px !important;height:2px !important;min-width:48px !important;background:#e5e7eb !important;flex:0 0 auto !important;position:relative;overflow:hidden;}
+.flow .bar::after{content:"";position:absolute;left:0;top:0;height:100%;width:0%;background:#111827;transition:width .4s ease;}
+.flow .bar.done::after{width:100%;}
+.block{margin-bottom:16px;}
+label{font-size:13px;color:#374151;}
+input{width:100%;padding:12px;margin-top:6px;border:1px solid #e5e7eb;border-radius:10px;outline:none;}
+input:focus{border-color:#9ca3af;}
+button{width:100%;margin-top:10px;padding:12px;border-radius:10px;border:1px solid #e5e7eb;background:#fff;cursor:pointer;transition:.2s;}
+button:hover{transform:translateY(-1px);}
+button:disabled{opacity:.55;cursor:not-allowed;transform:none;}
+button.primary{background:#111827;color:#fff;border:none;}
+.row{display:flex;gap:10px;}
+.status{margin-top:18px;font-size:13px;padding:10px;border-radius:10px;background:#f9fafb;color:#6b7280;}
+.foot{text-align:center;font-size:12px;color:#9ca3af;margin-top:18px;}
+</style>
+
+<script>
+const BASE="https://api1.glimmoro.com";
+const SHOPIFY_STATUS_PATH="/apps/privacy/customer-status";
+const CUSTOMER_SESSION_STATUS_PATH=BASE+"/api/customer-session-status";
+
+let loginSession="";
+let verifyToken="";
+let verified=false;
+let busy=false;
+
+let authResolved=false;
+let watcherStarted=false;
+
+let cooldown=0;
+let cooldownTimer=null;
+let cooldownPassive=false;
+
+const statusBox=document.getElementById("status");
+const emailEl=document.getElementById("email");
+const otpEl=document.getElementById("otp");
+const btnSend=document.getElementById("btnSend");
+const btnVerify=document.getElementById("btnVerify");
+const btnSubmit=document.getElementById("btnSubmit");
+const card=document.querySelector(".card");
+
+/* ================= UI ================= */
+
+function setStatus(t){ statusBox.innerText=t; }
+
+function setBusy(v){
+  busy=v;
+  btnSend.disabled=v || cooldown>0;
+  btnVerify.disabled=v;
+  btnSubmit.disabled=v;
+}
+
+function step(n){
+  const nodes=[n1,n2,n3];
+  const bars=document.querySelectorAll(".flow .bar");
+
+  nodes.forEach((x,i)=>{
+    x.classList.remove("active","done");
+    if(i<n-1)x.classList.add("done");
+    if(i===n-1)x.classList.add("active");
+  });
+
+  bars.forEach((b,i)=>{
+    b.classList.remove("done");
+    if(i<n-1)b.classList.add("done");
+  });
+}
+
+function logoutLocal(){
+  loginSession="";
+  verifyToken="";
+  verified=false;
+  authResolved=false;
+
+  localStorage.removeItem("login_session");
+  localStorage.removeItem("verify_token");
+  localStorage.removeItem("customer_email");
+  localStorage.removeItem("customer_id");
+}
+
+/* ================= HELPERS ================= */
+
+function wait(ms){
+  return new Promise(r=>setTimeout(r,ms));
+}
+
+function qs(){
+  return new URL(location.href);
+}
+
+function getReloadCount(){
+  return parseInt(sessionStorage.getItem("privacy_auth_reload_count") || "0");
+}
+
+function markReloaded(){
+  const c = getReloadCount() + 1;
+  sessionStorage.setItem("privacy_auth_reload_count", String(c));
+}
+
+function canReload(){
+  return getReloadCount() < 3;
+}
+
+function clearReloaded(){
+  sessionStorage.removeItem("privacy_auth_reload_count");
+}
+
+/* ================= BACKEND SESSION ================= */
+
+async function issueSession(email, customerId, signedIn){
+  const res=await fetch(BASE+"/api/customer-me",{
+    method:"POST",
+    headers:{ "Content-Type":"application/json" },
+    body:JSON.stringify({
+      email:email || "",
+      customer_id:customerId || "",
+      signed_in:!!signedIn
+    })
+  });
+
+  return await res.json();
+}
+
+function applyLoggedIn(data){
+  authResolved=true;
+  loginSession=data.login_session;
+
+  emailEl.value=data.email;
+  emailEl.readOnly=true;
+
+  localStorage.setItem("login_session",loginSession);
+  localStorage.setItem("customer_email",data.email);
+  localStorage.setItem("customer_id",data.customer_id || "");
+
+  card.style.opacity="1";
+  setStatus("Signed in as "+data.email);
+
+  clearReloaded();
+}
+
+/* ================= AUTH SIGNALS ================= */
+
+async function restoreCachedSession(){
+  const email=(localStorage.getItem("customer_email") || "").toLowerCase().trim();
+  const session=localStorage.getItem("login_session") || "";
+
+  if(!email || !session){
+    return false;
+  }
+
+  try{
+    const res=await fetch(CUSTOMER_SESSION_STATUS_PATH,{
+      method:"POST",
+      headers:{ "Content-Type":"application/json" },
+      body:JSON.stringify({
+        email,
+        login_session:session
+      })
+    });
+
+    if(!res.ok) return false;
+
+    const data=await res.json();
+
+    if(data.logged_in && data.email){
+      applyLoggedIn({
+        email:data.email,
+        customer_id:localStorage.getItem("customer_id") || "",
+        login_session:session
+      });
+      return true;
+    }
+
+    localStorage.removeItem("login_session");
+    localStorage.removeItem("customer_email");
+    localStorage.removeItem("customer_id");
+  }catch(e){}
+
+  return false;
+}
+
+
+async function detectByLiquid(){
+  if(!window.customerLoggedIn || !window.customerEmail){
+    return false;
+  }
+
+  try{
+    const data=await issueSession(window.customerEmail, window.customerId, true);
+
+    if(data.logged_in){
+      applyLoggedIn(data);
+      return true;
+    }
+  }catch(e){}
+
+  return false;
+}
+
+async function detectByProxy(){
+  try{
+    const res=await fetch(SHOPIFY_STATUS_PATH,{
+      method:"GET",
+      credentials:"include",
+      cache:"no-store"
+    });
+
+    if(!res.ok) return false;
+
+    const data=await res.json();
+
+    if(!data.logged_in || !data.email){
+      return false;
+    }
+
+    const sessionData=await issueSession(data.email, data.customer_id || "", true);
+
+    if(sessionData.logged_in){
+      applyLoggedIn(sessionData);
+      return true;
+    }
+  }catch(e){}
+
+  return false;
+}
+
+/* ================= DIRECT SHOPIFY PROBE =================
+Kept as a non-breaking fallback for stores where App Proxy auth
+params are not hydrated yet or the proxy is not active.
+========================================================= */
+
+async function probeShopifyAuth(){
+  try{
+    const res=await fetch(
+      "/customer_authentication/redirect?locale=en&region_country=US",
+      {
+        method:"GET",
+        credentials:"include",
+        redirect:"follow",
+        cache:"no-store"
+      }
+    );
+
+    const finalUrl=res.url || "";
+
+    if(
+      finalUrl.includes("/orders") ||
+      finalUrl.includes("account.") ||
+      finalUrl.includes("customer")
+    ){
+      return true;
+    }
+
+    const txt=await res.text();
+
+    if(
+      txt.includes("orders") ||
+      txt.includes("Sign out") ||
+      txt.includes("account")
+    ){
+      return true;
+    }
+
+  }catch(e){}
+
+  return false;
+}
+
+async function detectByProbeThenReload(){
+  const ok=await probeShopifyAuth();
+
+  if(!ok) return false;
+
+  if(await detectByLiquid()) return true;
+  if(await detectByProxy()) return true;
+
+  if(canReload()){
+    markReloaded();
+
+    setStatus("Refreshing signed-in session...");
+
+    const u=qs();
+    u.searchParams.set("_t",Date.now());
+
+    location.replace(u.toString());
+    return true;
+  }
+
+  for(let i=1;i<=5;i++){
+    if(await detectByLiquid()) return true;
+    if(await detectByProxy()) return true;
+
+    setStatus("Checking account... ("+i+"/5)");
+
+    await wait(1000);
+  }
+
+  if(await probeShopifyAuth() && canReload()){
+    markReloaded();
+
+    setStatus("Finalizing sign-in...");
+
+    const u=qs();
+    u.searchParams.set("_t",Date.now());
+
+    location.replace(u.toString());
+    return true;
+  }
+
+  return false;
+}
+
+/* ================= MAIN FLOW ================= */
+
+async function runAccessGateway(){
+  card.style.opacity="0.65";
+  setStatus("Checking account...");
+
+  if(await restoreCachedSession()) return;
+  if(await detectByLiquid()) return;
+
+  for(let i=1;i<=3;i++){
+    if(await restoreCachedSession()) return;
+    if(await detectByLiquid()) return;
+    if(await detectByProxy()) return;
+
+    setStatus("Checking account... ("+i+"/3)");
+    await wait(1000);
+  }
+
+  if(await restoreCachedSession()) return;
+  if(await detectByProxy()) return;
+
+  if(await detectByProbeThenReload()) return;
+
+  card.style.opacity="1";
+  setStatus("Please sign in to your customer account.");
+
+  startWatcher();
+}
+
+/* ================= WATCHER ================= */
+
+function startWatcher(){
+  if(watcherStarted) return;
+  watcherStarted=true;
+
+  setInterval(async ()=>{
+    if(authResolved) return;
+
+    if(await restoreCachedSession()) return;
+    if(await detectByLiquid()) return;
+    if(await detectByProxy()) return;
+
+    await detectByProbeThenReload();
+  },4000);
+}
+
+window.addEventListener("focus", async ()=>{
+  if(authResolved) return;
+
+  setStatus("Checking account...");
+
+  if(await restoreCachedSession()) return;
+  if(await detectByLiquid()) return;
+  if(await detectByProxy()) return;
+
+  await detectByProbeThenReload();
+});
+
+document.addEventListener("visibilitychange", async ()=>{
+  if(document.visibilityState==="visible" && !authResolved){
+    setStatus("Checking account...");
+
+    if(await restoreCachedSession()) return;
+    if(await detectByLiquid()) return;
+    if(await detectByProxy()) return;
+
+    await detectByProbeThenReload();
+  }
+});
+
+/* ================= COOLDOWN ================= */
+
+function clearCooldown(){
+  cooldown=0;
+  clearInterval(cooldownTimer);
+  btnSend.innerText="Send verification code";
+  btnSend.disabled=busy;
+}
+
+function startCooldown(sec, passive=true){
+  clearInterval(cooldownTimer);
+
+  cooldown=Math.max(0,parseInt(sec||0));
+  cooldownPassive=passive;
+
+  if(cooldown<=0){
+    clearCooldown();
+    return;
+  }
+
+  btnSend.disabled=true;
+  btnSend.innerText="Resend in "+cooldown+"s";
+
+  if(passive){
+    setStatus("Please wait "+cooldown+"s before requesting another code.");
+  }
+
+  cooldownTimer=setInterval(()=>{
+    cooldown--;
+
+    if(cooldown<=0){
+      clearCooldown();
+
+      if(cooldownPassive){
+        setStatus("You can request a new verification code now.");
+      }
+
+      return;
+    }
+
+    btnSend.innerText="Resend in "+cooldown+"s";
+
+    if(cooldownPassive){
+      setStatus("Please wait "+cooldown+"s before requesting another code.");
+    }
+
+  },1000);
+}
+
+function silenceCooldownStatus(){
+  cooldownPassive=false;
+}
+
+/* ================= ACTIONS ================= */
+
+async function sendOTP(){
+  if(!loginSession){
+    setStatus("Please sign in first.");
+    return;
+  }
+
+  if(busy || cooldown>0)return;
+
+  silenceCooldownStatus();
+  setBusy(true);
+  setStatus("Sending verification code...");
+
+  try{
+    const res=await fetch(BASE+"/api/verify-email",{
+      method:"POST",
+      headers:{ "Content-Type":"application/json"},
+      body:JSON.stringify({
+        email:emailEl.value.trim(),
+        login_session:loginSession
+      })
+    });
+
+    const data=await res.json();
+
+    if(data.error){
+      const m=String(data.error).match(/wait\s+(\d+)s/i);
+
+      if(m) startCooldown(parseInt(m[1]),true);
+      else setStatus(data.error);
+
+    }else{
+      step(2);
+      setStatus("Code sent successfully. Please check your email.");
+      startCooldown(data.cooldown_seconds || 60,false);
+    }
+
+  }catch(e){
+    setStatus("Network error. Please try again.");
+  }
+
+  setBusy(false);
+}
+
+async function verifyOTP(){
+  if(busy)return;
+
+  setBusy(true);
+  setStatus("Verifying code...");
+
+  try{
+    const res=await fetch(BASE+"/api/verify-otp",{
+      method:"POST",
+      headers:{ "Content-Type":"application/json"},
+      body:JSON.stringify({
+        email:emailEl.value.trim(),
+        otp:otpEl.value.trim(),
+        login_session:loginSession
+      })
+    });
+
+    const data=await res.json();
+
+    if(data.error){
+      setStatus(data.error);
+    }else{
+      verified=true;
+      verifyToken=data.verify_token;
+      localStorage.setItem("verify_token",verifyToken);
+      step(3);
+      setStatus("Verification successful.");
+    }
+
+  }catch(e){
+    setStatus("Network error. Please try again.");
+  }
+
+  setBusy(false);
+}
+
+async function submitRequest(){
+  if(!verified){
+    setStatus("Please verify first.");
+    return;
+  }
+
+  if(busy)return;
+
+  setBusy(true);
+  setStatus("Submitting request...");
+
+  try{
+    const res=await fetch(BASE+"/api/data-deletion-request",{
+      method:"POST",
+      headers:{ "Content-Type":"application/json"},
+      body:JSON.stringify({
+        email:emailEl.value.trim(),
+        login_session:loginSession,
+        verify_token:verifyToken
+      })
+    });
+
+    const data=await res.json();
+
+    if(data.error){
+      setStatus(data.error);
+      setBusy(false);
+      return;
+    }
+
+    logoutLocal();
+
+    if(data.logout_url){
+      location.href=data.logout_url;
+      return;
+    }
+
+    location.href=data.status_url;
+
+  }catch(e){
+    setStatus("Network error. Please try again.");
+    setBusy(false);
+  }
+}
+
+step(1);
+runAccessGateway();
+</script>
