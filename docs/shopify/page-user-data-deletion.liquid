@@ -248,61 +248,6 @@ Shopify App Proxy is intentionally kept for future activation, but it is
 currently not active. When Liquid/App Proxy do not provide a customer,
 use Shopify's storefront login route as the authoritative top-level
 handoff instead of trusting cached browser sessions.
-================================================= */
-
-function getAuthHandoffCount(){
-  return parseInt(sessionStorage.getItem("privacy_auth_handoff_count") || "0");
-}
-
-function markAuthHandoff(){
-  const c=getAuthHandoffCount()+1;
-  sessionStorage.setItem("privacy_auth_handoff_count",String(c));
-}
-
-function canAuthHandoff(){
-  return getAuthHandoffCount() < 2;
-}
-
-function clearAuthHandoff(){
-  sessionStorage.removeItem("privacy_auth_handoff_count");
-}
-
-function buildStorefrontLoginUrl(){
-  const u=qs();
-  u.searchParams.set("_privacy_auth_return",Date.now());
-
-  return "/customer_authentication/login?return_to="+encodeURIComponent(u.pathname+u.search);
-}
-
-function clearLegacyAuthCache(){
-  localStorage.removeItem("login_session");
-  localStorage.removeItem("customer_email");
-  localStorage.removeItem("customer_id");
-}
-
-function startAuthHandoff(){
-  if(!canAuthHandoff()){
-    return false;
-  }
-
-  markAuthHandoff();
-  clearLegacyAuthCache();
-
-  setStatus("Checking account...");
-  location.replace(buildStorefrontLoginUrl());
-  return true;
-}
-
-/* ================= MAIN FLOW ================= */
-
-async function runAccessGateway(){
-  card.style.opacity="0.65";
-  setStatus("Checking account...");
-  clearLegacyAuthCache();
-
-  if(await detectByLiquid()) return;
-
-  for(let i=1;i<=3;i++){
     if(await detectByLiquid()) return;
     if(await detectByProxy()) return;
 
