@@ -33,6 +33,24 @@ Use:
 
 Then pass email/customer_id into `/api/customer-me`
 
+
+## Final Auth Architecture Rules
+
+This is the current approved architecture and must be treated as the baseline for future changes:
+
+- Use Shopify Liquid `{% if customer %}` as the primary customer identity source on `sections/page-user-data-deletion.liquid`.
+- Keep Shopify App Proxy `/apps/privacy/customer-status` as a future realtime fallback, but do not rely on it while App Proxy is inactive.
+- When Liquid/App Proxy cannot confirm the customer, use Shopify storefront login handoff `/customer_authentication/login?return_to=<current page>` instead of trusting cached browser sessions.
+- Never restore `Signed in as ...` from `localStorage`, cached `customer_email`, cached `customer_id`, or cached privacy `login_session`.
+- Backend `api/customer-me.js` must require a concrete email before issuing a privacy `login_session`; do not restore fallback identities such as `session-user`.
+- Preserve existing UI/layout/copy, OTP send/verify, cooldown, submit, rate-limit, and force logout behavior.
+
+State files for maintenance:
+
+- `AUTH_STATE.md`
+- `SHOPIFY_FRONTEND_STATE.md`
+- `BACKEND_STATE.md`
+
 ### Security Roadmap
 
 * OTP fail counter lockout
@@ -102,3 +120,16 @@ Current UI approved. No layout/CSS changes required.
   - Backend refuses to issue a logged-in privacy session when Shopify/frontend auth does not provide an email, while preserving existing OTP, submit, rate-limit, and force logout behavior.
 - Next step:
   - Deploy with the Shopify handoff update and confirm all signed-in states display only the currently authenticated customer's email.
+
+## Change: Document final auth architecture and state files
+- Files changed:
+  - MASTER_SPEC.md
+  - AUTH_STATE.md
+  - SHOPIFY_FRONTEND_STATE.md
+  - BACKEND_STATE.md
+- Reason:
+  - The current Liquid/App Proxy/storefront-login-handoff architecture is the approved stable baseline and needs explicit rules for future upgrades and maintenance.
+- Impact:
+  - Documentation-only update; no runtime UI, auth, OTP, rate-limit, submit, or force logout behavior changes.
+- Next step:
+  - Use these state files before any future auth, Shopify frontend, or backend session changes.
